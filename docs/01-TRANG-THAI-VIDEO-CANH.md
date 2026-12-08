@@ -2,9 +2,10 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Brief đề xuất, chờ lượt Codex lập plan.
+- Bước hiện tại · Brief đã commit, Claude gọi Codex lập plan (2026-12-08).
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
-- SHA gốc · lấy từ `main` lúc tạo worktree.
+- SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
+- Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
 - Người giữ lượt · Claude điều phối khi người dùng giao chạy thí điểm.
 
 ## 1. Yêu cầu
