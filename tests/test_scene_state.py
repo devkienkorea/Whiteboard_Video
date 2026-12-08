@@ -121,3 +121,14 @@ def test_bang_trang_thai_ghi_chu(tmp_path, monkeypatch):
         "| 2 | ✓ | cũ, cần dựng lại |",
         "| 3 | ✓ | Đã dựng |",
     ]
+
+
+def test_chi_doi_giong_giu_engine_da_luu(job):
+    d = job / "scene_01"
+    saved = validity.read_json(d / "scene.json")
+    saved["tts"] = {"engine": "piper", "voice": "vi_VN-vais1000-medium"}
+    validity.write_json(d / "scene.json", saved)
+    sc = validity.load_script(job)["scenes"][0]
+    opts = validity.scene_config(d, sc, voice="giong-khac")["tts"]
+    assert opts["engine"] == "piper"
+    assert opts["voice"] == "giong-khac"

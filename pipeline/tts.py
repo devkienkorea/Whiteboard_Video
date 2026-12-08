@@ -212,6 +212,7 @@ def options(opts):
 
 
 def _patch_vieneu(text):
+    text = re.sub(r"(?<=\w)[ \t]*—[ \t]*(?=\w)", ", ", text)
     text = re.sub(r"(?<![\w./])(\d+)\.(\d{1,2})(?=\s+lít\b)", r"\1,\2", text, flags=re.I)
     text = re.sub(r"(?<![\w$])\$(\d+)(?![\w,]|\.\d)", r"\1 đô la Mỹ", text)
     return re.sub(r"\bQ([1-4])/(\d{4})\b", r"quý \1 năm \2", text, flags=re.I)

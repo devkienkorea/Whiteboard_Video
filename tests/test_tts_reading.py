@@ -21,6 +21,8 @@ TRANSCRIPTS = [
     "chào bạn.",
     "đi thôi.",
     "đúng.",
+    "uống hai ly, năm trăm mi li lít.",
+    "từ hai đến năm ly.",
 ]
 
 
@@ -28,7 +30,7 @@ def test_chuoi_doc_vieneu():
     segments = [tts.reading_segments(case, "vieneu")[0] for case in CASES]
     assert [s["text_goc"] for s in segments] == CASES
     assert [tts.vieneu_transcript(s["text_doc"]) for s in segments] == TRANSCRIPTS
-    assert [i for i, s in enumerate(segments, 1) if s["text_goc"] != s["text_doc"]] == [4, 5, 9]
+    assert [i for i, s in enumerate(segments, 1) if s["text_goc"] != s["text_doc"]] == [4, 5, 9, 16]
 
 
 @pytest.mark.parametrize("engine", ["piper", "say"])

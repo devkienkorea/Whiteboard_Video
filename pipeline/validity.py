@@ -99,7 +99,7 @@ def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
     opts = saved.get("tts", {})
     # Mặc định dùng thiết lập cảnh. Chọn engine khác thì lấy giọng mặc định của engine đó.
     if tts_engine is not None or voice is not None:
-        engine = tts_engine or "vieneu"
+        engine = tts_engine or opts.get("engine", "vieneu")
         if voice is not None or engine != opts.get("engine", "vieneu"):
             opts = {**opts, "engine": engine, "voice": voice}
     options = tts.options(opts)
