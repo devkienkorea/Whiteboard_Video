@@ -3,10 +3,11 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd3-omnivoice` · `/Users/hbm/Claude/Projects/whiteboard-video-gd3` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 3 Codex đã sửa R1 và ghi quyết định R2. Chờ Claude kiểm lại và nghiệm thu trên M1.
+- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT** (NT-1–NT-5), R1–R2 đóng. Chờ người dùng nghe so sánh `num_step` và quyết định merge.
 - SHA gốc · `ba9e4a1435a2d8710dbb0ec61fbb0ece0ff516ec`, xác nhận bằng `git rev-parse 819f182^`. SHA đầy đủ trong brief (`ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`) không có trong repo.
 - SHA code đã review · `5cf9f638fc853004beb45c22c300f36b3b448b0e` (Codex lượt 1, bàn giao `aeb8e8c`). Claude xác nhận SHA gốc đúng là `ba9e4a1435a2…`, brief ghi nhầm.
-- Việc tiếp theo · Claude đọc diff từ SHA lượt 2, xét R1–R2 và đo lại ASR, dựng video theo NT-4 và NT-5.
+- SHA code đã kiểm · `3e84f0cad945f5def507b3fae667484baa456b0b` (Codex lượt 3).
+- Việc tiếp theo · Người dùng nghe `jobs/gd3-thu/nghe-step/` (step 32 và 16) rồi chọn; thu giọng mẫu thật cho `assets/voices/` (kèm `.txt`). Người dùng quyết định merge/push.
 
 ## 1. Yêu cầu
 
@@ -170,11 +171,35 @@ Ghi backend, load/synth/toàn job, peak RSS, chênh swap/áp lực bộ nhớ t�
 - OmniVoice nhận chuỗi chuẩn hoá VieNeu đã chọn ở lượt 2. Align dùng chuỗi này làm transcript và chuẩn hoá lại cặp từ gốc khi cần ngữ cảnh “ngày”, rồi trả mốc về token gốc.
 - `PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` → 133 đạt trong 3,30 giây. `git diff --check` sạch. Bộ test dùng normalizer thật, worker và timestamp giả. Chờ Claude chạy lại OmniVoice và Whisper trên M1 theo NT-4 và NT-5.
 
+### Lượt 4 · Claude kiểm lại + nghiệm thu · 2026-12-08
+
+- Xét `149c96c..3e84f0c`: `reading_segments` omnivoice = chuẩn hoá VieNeu; `align.py` áp ngữ cảnh "ngày" cho omnivoice qua `reading_segments`. Không đổi đường vieneu/piper/say.
+- `pytest -q` → 133 đạt (3,13 s).
+- ASR `tools.gd2_asr --tts-engine omnivoice` → Việt/Anh 146/150 (97,3%), 0 token thừa, ca 13–15 khớp đủ. `jobs/gd3-thu/asr.md`.
+- Video: dùng lại job 2 cảnh GĐ2 (ảnh sẵn, có `1.5`, `10.000đ`, `08:30`, `8/12/2026`, cue `8 tiếng`) ở `jobs/gd3-video`. `make_video.py "Thử GĐ2 số và tiền" --job jobs/gd3-video --tts-engine omnivoice --voice jobs/gd3-thu/ref.wav` → 50,9 s (TTS 33,9 s gồm nạp model, render 13,6 s). Whisper khớp 17/17 và 28/29, cue `ly cà phê` 0,14 s, `08:30` 3,02 s. `final.mp4` 1080×1920, audio 48 kHz, 11,8 s; bản OmniVoice lưu `jobs/gd3-thu/final-omnivoice.mp4`. Chạy lại không đổi 0,59 s. Đổi `--tts-engine vieneu` chỉ dựng lại TTS/align/render, 21,9 s. `ui.status(..., "omnivoice")` báo "cũ, cần dựng lại" sau khi job dựng bằng VieNeu, khớp dấu CLI.
+- Nghe so sánh `num_step`: `jobs/gd3-thu/nghe-step/cau{1..3}-step{32,16}.wav` (chuỗi trong `cau.txt`). Step 32 mất 10,9–13,0 s/câu, step 16 mất 5,5–6,4 s/câu.
+
+**Quyết định Colab (đề xuất của Claude): không mở hồ sơ Colab.** MPS chạy ổn: peak RSS 5,0 GB, không tăng swap, áp lực bộ nhớ thấp. Với `num_step=32` (mặc định upstream), 10 cảnh × 30 từ ≈ 6 phút TTS, vượt ngân sách 5 phút khoảng 25%. Với `num_step=16`, ước 3 phút, nằm trong ngân sách. Chọn step sau khi người dùng nghe so sánh. Đổi step chỉ là sửa một hằng số trong `OMNIVOICE_GENERATION`, và giá trị này nằm trong dấu WAV.
+
+Còn mở, không chặn: (1) chất lượng clone giọng thật chờ người dùng thu mẫu; (2) chọn `num_step`; (3) VieNeu normalizer gặp Hangul thế nào là việc của GĐ4.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Nội dung | Trạng thái |
 | --- | --- | --- | --- | --- |
-| R1 | CHẶN | `pipeline/tts.py` `reading_segments`, `pipeline/align.py` 119–135 | `text_doc` OmniVoice là lời gốc: °C/km/h/USB đọc sai, ngày/giờ/tiền không kiểm được (bảng đối chứng lượt 2). Đổi `text_doc` OmniVoice = chuỗi chuẩn hoá VieNeu (`vieneu_transcript(_patch_vieneu(part.strip()))`). Align dùng `text_doc` làm transcript (đã có), và áp nhánh ngữ cảnh "ngày" (dòng 133–135) cho cả omnivoice. Cập nhật pytest chuỗi đọc + ánh xạ token gốc cho omnivoice. | ĐÃ SỬA · Kiểm chuỗi đọc toàn bộ `tts_cases.txt`, nội dung gửi worker và mốc ngày, giờ, tiền, cue “8 tiếng”. 133 pytest đạt. |
-| R2 | GÓP Ý | `tools/omnivoice_worker.py` | Mỗi đoạn gọi `generate` riêng. Gom các đoạn cùng prompt thành lô (`generate(list, voice_clone_prompt=[p]*n)`) nhanh hơn ~12% trên M1, lỗi lô thì thử lại từng đoạn để giữ lỗi theo đoạn. Codex chọn làm hoặc không, ghi lý do. | KHÔNG SỬA · Giữ cơ chế xử lý lỗi độc lập theo đoạn. Mức tăng tốc khoảng 12% đo trên ba câu chưa đủ để thêm nhánh thử lại cả lô trong lượt sửa này. |
+| R1 | CHẶN | `pipeline/tts.py` `reading_segments`, `pipeline/align.py` 119–135 | `text_doc` OmniVoice là lời gốc: °C/km/h/USB đọc sai, ngày/giờ/tiền không kiểm được (bảng đối chứng lượt 2). Đổi `text_doc` OmniVoice = chuỗi chuẩn hoá VieNeu (`vieneu_transcript(_patch_vieneu(part.strip()))`). Align dùng `text_doc` làm transcript (đã có), và áp nhánh ngữ cảnh "ngày" (dòng 133–135) cho cả omnivoice. Cập nhật pytest chuỗi đọc + ánh xạ token gốc cho omnivoice. | ĐÓNG (Claude, `3e84f0c`) · Codex ĐÃ SỬA. Claude kiểm: ASR 146/150, 0 token thừa; job thật `words.json` theo token gốc (`10.000đ,` 1,54 s, `08:30` 3,22 s, `8/12/2026.` 4,34 s). |
+| R2 | GÓP Ý | `tools/omnivoice_worker.py` | Mỗi đoạn gọi `generate` riêng. Gom các đoạn cùng prompt thành lô (`generate(list, voice_clone_prompt=[p]*n)`) nhanh hơn ~12% trên M1, lỗi lô thì thử lại từng đoạn để giữ lỗi theo đoạn. Codex chọn làm hoặc không, ghi lý do. | ĐÓNG (Claude) · Codex KHÔNG SỬA. Claude đồng ý: `num_step` ảnh hưởng tốc độ lớn hơn nhiều (×2), gom lô để sau nếu cần. |
 
 ## 6. Nghiệm thu
+
+Nghiệm thu tại `3e84f0cad945f5def507b3fae667484baa456b0b` · Claude · 2026-12-08 · 133 pytest đạt.
+
+| Mã | Kết quả | Bằng chứng |
+| --- | --- | --- |
+| NT-1 | ĐẠT | Pytest giả lập worker, lỗi theo đoạn. M1: một worker cho 10 cảnh (`jobs/gd3-thu/bench/benchmark.json`) |
+| NT-2 | ĐẠT | Pytest dấu đổi khi đổi engine/mẫu/transcript/tham số. M1: đổi engine thì chỉ dựng lại TTS/align/render, chạy lại 0,59 s |
+| NT-3 | ĐẠT | CLI/batch `--tts-engine omnivoice`, UI có dropdown engine và ô giọng tự nhập, `ui.status` khớp dấu |
+| NT-4 | ĐẠT | 146/150 (97,3%) ≥ 90%, ca 13–15 báo riêng; chốt chuỗi chuẩn hoá VieNeu theo đối chứng 3 phương án |
+| NT-5 | ĐẠT | Video 2 cảnh dựng trọn; số đo nạp lạnh/synth ấm/toàn lô, MPS, RSS 5,0 GB, swap không tăng; đề xuất không mở Colab |
+
+**Kết luận: ĐẠT.** Merge/push do người dùng quyết định.
