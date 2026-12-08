@@ -2,7 +2,7 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Codex nghiệm thu ĐẠT tại `8b2dedb637a5d93cb7b529649c47af35290667a5` (2026-12-08). Chờ người dùng quyết định merge.
+- Bước hiện tại · Codex nghiệm thu ĐẠT tại `8b2dedb637a5d93cb7b529649c47af35290667a5`; người dùng duyệt merge, đã merge vào `main` (2026-12-08). Chưa push.
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
 - SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
 - Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
