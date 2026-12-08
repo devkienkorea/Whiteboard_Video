@@ -5,7 +5,7 @@ description: Dùng khi người dùng giao Codex lên kế hoạch rồi Claude 
 
 # Codex lên kế hoạch → Claude làm → Codex nghiệm thu
 
-Dùng một hồ sơ `docs/NN-<tên>.md` theo [mẫu](MAU.md). Người dùng chuyển lượt bằng khối bàn giao. Agent nhận lượt mở đúng worktree, xem `git status --short`, đối chiếu SHA và đọc mục 0 trước khi sửa. Ghi lại quyết định cần chia sẻ ngay trong hồ sơ.
+Dùng một hồ sơ `docs/NN-<tên>.md` theo [mẫu](MAU.md). Khi người dùng giao Claude điều phối, dùng mục [Claude điều phối](#claude-điều-phối) để chuyển lượt. Với lượt thủ công, dùng khối bàn giao. Agent nhận lượt mở đúng worktree, xem `git status --short`, đối chiếu SHA và đọc mục 0 trước khi sửa. Ghi lại quyết định cần chia sẻ ngay trong hồ sơ.
 
 1. **Codex mở việc và lên plan.** Chọn số `NN` chưa dùng trong `docs/` ở các worktree. Tạo worktree từ `main` trên nhánh `claude/<tên>`, ví dụ `git worktree add -b claude/<tên> ../whiteboard-video-<tên> main`. Ghi SHA gốc và lời giao việc, đối chiếu phần pipeline liên quan, đưa câu hỏi còn mở cho người dùng. Viết phạm vi, test và tiêu chí NT-#. Chốt phiên bản plan bằng commit local trong phạm vi lượt khi được phép, rồi gửi SHA cho người dùng duyệt. Nếu quyền Git đang chặn, ghi rõ plan còn là bản nháp để có thể tiếp tục rà yêu cầu.
 2. **Người dùng duyệt plan.** Ghi ngày, lời duyệt và SHA trong mục 3. Claude bắt đầu khi mục kế hoạch hiện tại khớp bản được duyệt. Thay đổi phạm vi cần cập nhật kế hoạch và duyệt phiên bản mới.
@@ -15,6 +15,20 @@ Dùng một hồ sơ `docs/NN-<tên>.md` theo [mẫu](MAU.md). Người dùng ch
 6. **Codex nghiệm thu.** Ghi SHA nghiệm thu, kết quả từng NT-# và kết quả `.venv/bin/python -m pytest -q`. Với thay đổi UI hoặc video, ghi bước thử và đường dẫn ảnh, log hoặc video theo plan. Kết luận ĐẠT khi các NT-# đạt, lỗi CHẶN đã đóng và lỗi NÊN SỬA đã đóng hoặc có chấp thuận hoãn. Báo người dùng quyết định merge/push.
 
 Một agent giữ lượt tại một thời điểm. Khi người dùng giao việc theo quy trình này, agent đang giữ lượt được commit local cuối lượt trên nhánh `claude/<tên>`. Codex chỉ commit hồ sơ và phần tiến độ của việc đó. Claude commit phần triển khai, test, hồ sơ và tiến độ thuộc plan đã duyệt. Quyền bàn giao áp dụng cho nhánh tính năng. Merge và push do người dùng quyết định. Khi gửi bản chưa commit, ghi SHA HEAD, diff cần xem và danh sách file mới. Mỗi khối bàn giao ghi SHA cuối lượt sau khi commit, vì hồ sơ trong commit chỉ có thể ghi các SHA đã có trước đó.
+
+## Claude điều phối
+
+Claude giữ worktree tính năng và hồ sơ. Sau khi commit brief hoặc bản bàn giao, đứng trong worktree gọi script bằng interpreter của repo gốc. Worktree không có `.venv` vì thư mục này bị gitignore, còn script chỉ dùng thư viện chuẩn.
+
+```bash
+/Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python tools/codex_handoff.py plan docs/01-<ten>.md <SHA-goc> <SHA-brief>
+/Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python tools/codex_handoff.py review docs/01-<ten>.md <SHA-goc> <SHA-ban-giao> --approved-plan <SHA-plan-da-duyet>
+```
+
+- **Plan.** Chép đề xuất Codex vào mục 2, đưa các câu hỏi còn mở cho người dùng. Commit kế hoạch rồi dừng để người dùng duyệt đúng SHA. Ghi lời duyệt và SHA đủ 40 ký tự vào mục 3, rồi kiểm mục 2 còn khớp bản đã duyệt trước khi triển khai và bàn giao.
+- **Review.** Luôn gửi SHA gốc và SHA bàn giao để Codex thấy toàn bộ tính năng. Hồ sơ ghi SHA lượt trước, trạng thái R# và bằng chứng kiểm của Claude để Codex xét lại đúng lỗi. Chép nguyên quyết định review vào hồ sơ, kèm hai SHA, test, số giây, token từ JSON nếu có và số lần người dùng cần can thiệp. Lưu stdout thành JSON **ngoài repo** nếu cần đối chiếu. Claude dựa vào quyết định của Codex để sửa rồi gọi lại, hoặc báo người dùng khi cần quyết định phạm vi hay merge/push.
+- **Cô lập.** Script tạo repo tạm ở đúng SHA và chạy Codex CLI với sandbox chỉ đọc. Snapshot chỉ có dữ liệu đã commit, nên những kiểm tra cần Gradio, model hoặc media chạy ở worktree Claude với job thử riêng. Codex phân biệt kết quả tự kiểm và bằng chứng Claude cung cấp. Nếu còn thiếu bằng chứng nghiệm thu, dùng lượt Codex thủ công với môi trường test riêng. Whiteboard-video lưu trạng thái bằng file trong `jobs/`.
+- **Lượt lỗi.** Giữ hồ sơ và trạng thái R# như trước lượt gọi. Ghi lỗi, dùng lại cùng SHA sau khi xử lý nguyên nhân hoặc chuyển sang bàn giao thủ công. Bản JSON là bằng chứng cho hồ sơ, còn hồ sơ trong Git giữ trạng thái chính thức.
 
 ## Báo cáo bàn giao
 

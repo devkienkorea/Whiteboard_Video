@@ -24,6 +24,7 @@ Codex ghi các mục chờ đồng bộ vào `PROGRESS.md` để Claude xử lý
 - Đầu phiên xem `git status --short`, `git worktree list` và `git branch --list 'claude/*' 'codex/*'`. Giữ nguyên thay đổi của agent kia. Mỗi thư mục chỉ có một agent sửa tại một thời điểm.
 - Dùng worktree riêng cho việc lớn hoặc chạy song song. Nhánh `claude/<tên>` dành cho Claude, `codex/<tên>` dành cho Codex. Dùng job thử riêng trong từng worktree. UI gốc dùng cổng 7860; UI thử Claude dùng 7861, Codex dùng 7862. Kiểm cổng bằng `lsof -iTCP:<cổng> -sTCP:LISTEN`; đặt `GRADIO_SERVER_PORT=<cổng>` khi chạy `.venv/bin/python ui.py`.
 - Khi người dùng giao **Codex lên plan → Claude làm → Codex review/nghiệm thu**, đọc [plan-implement-review](.claude/skills/plan-implement-review/SKILL.md). Skill gốc nằm ở `.claude/skills/`; Codex dùng cùng thư mục qua `.agents/skills`.
+- Khi người dùng giao **Claude điều phối**, Claude chuyển lượt Codex bằng script theo mục [Claude điều phối](.claude/skills/plan-implement-review/SKILL.md#claude-điều-phối). Người dùng vẫn duyệt kế hoạch theo SHA và quyết định merge/push.
 - Cuối lượt có sửa file, review hoặc kiểm tra, gửi khối bàn giao theo mẫu trong skill để người dùng chuyển cho agent kia. Ghi quyết định, bằng chứng và việc dở trong repo để cả hai phiên có thể tiếp tục.
 
 ## Quy ước

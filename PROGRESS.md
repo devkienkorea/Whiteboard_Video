@@ -6,7 +6,12 @@
 Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề karaoke + nhạc nền: `make_video.py "<chủ đề>"` → `jobs/<slug>/final.mp4` (~15 phút/video 7 cảnh trong lần kiểm trước). Tính đến 08/12, Codex và Claude đã thiết lập quy trình bàn giao theo SHA, Claude đã nạp skill và đồng bộ mục thiết lập lên trang tiến độ.
 
 ## Đã xong
+- [x] **Thiết lập Claude điều phối Codex qua CLI** (2026-12-08). Script `tools/codex_handoff.py` lập plan/review từ snapshot Git chỉ đọc, trả JSON và số liệu thời gian/token. Review kiểm SHA plan và nội dung đã duyệt. Đã chạy lượt plan thật trên repo tạm (45,29 giây, 170.404 token đầu vào tính cộng dồn gồm 131.840 cache, 1.562 token đầu ra), kiểm luồng review bằng CLI giả lập và chạy pytest 50 ca đạt. Chưa chạy thí điểm UI thật. Đã đồng bộ lên trang tiến độ (document `claude-orchestrates-codex`). Sau review của Claude: lệnh mẫu dùng interpreter repo gốc (worktree không có `.venv`), prompt Codex có lệnh pytest không ghi file (đã thử trên clone chỉ đọc: 50 đạt), NT-1 của hồ sơ 01 kiểm bằng pytest `ui.status()`.
 - [x] **Thiết lập bàn giao Codex–Claude theo Simdesk** (2026-12-08). Hai agent dùng chung `AGENTS.md` và skill `plan-implement-review`. Mỗi việc theo quy trình có hồ sơ kế hoạch, lượt sửa, lỗi review và bằng chứng nghiệm thu theo SHA. Claude đã đồng bộ lên trang tiến độ (document `codex-claude-handoff`, phiên bản 1). Sau review, ghi đúng bộ tool `claude-artifacts` và làm rõ quyền commit local theo lượt.
+- [x] **Khảo sát ElevenLabs và video dài** (2026-12-08): Flash v2.5 hỗ trợ tiếng Việt, Multilingual v2 không có trong danh sách tiếng Việt. Chưa gọi API. Ghép 28 clip có sẵn bằng cắt thẳng, chuẩn âm lượng và xuất được 199,03 giây. Chuyển cảnh mặc định lỗi khởi tạo VideoToolbox -12908 ngay cả với 2 clip trong phiên kiểm tra. Qwen vẫn giới hạn 8 cảnh, 45 từ/cảnh.
+- [x] **Truy nguyên video tin tức lệch brief** (2026-12-07): bản dán lưu nguyên trong `topic` nhưng Qwen viết lại thành 7 cảnh / 132 từ; `final.mp4` dài 47,4 giây. Sai đơn vị won đã có trong kịch bản và đi vào phụ đề. Pipeline hiện dựng whiteboard, chưa có luồng dựng footage tin tức.
+- [x] **Khảo sát hiệu năng** (2026-12-07): 50 test pass. Dữ liệu ảnh đã lưu ở 6 job có trung vị ~46–58 giây/ảnh theo job. CLI dựng lại mọi cảnh dù chỉ thiếu một cảnh, còn UI có chế độ dựng cảnh chưa xong/cũ. Chưa chạy benchmark đầu–cuối mới.
+- [x] **Khởi động Web UI** (2026-12-07): Gradio trả HTTP 200 tại `http://127.0.0.1:7860`. Dùng `HF_HUB_OFFLINE=1` để đọc dữ liệu giọng VieNeu từ cache khi không truy cập được Hugging Face.
 - [x] Tách nét lineart → `strokes.json` (`pipeline/strokes.py`)
 - [x] Render bàn tay vẽ + tô màu → MP4 1080x1920 (`pipeline/render.py`)
 - [x] TTS tiếng Việt offline: VieNeu v3 Turbo (mặc định), Piper, macOS Linh (`pipeline/tts.py`)
@@ -71,8 +76,11 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 - Bước nào đã có file thì bỏ qua → sửa `script.json` / xoá `image.png` để làm lại đúng phần đó.
 
 ## Việc tiếp theo
+- [ ] Thí điểm Claude điều phối theo `docs/01-TRANG-THAI-VIDEO-CANH.md`: Claude chốt plan trên nhánh tính năng, trình người dùng duyệt SHA rồi đo đủ vòng làm–review và số lần can thiệp.
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
+- [ ] Thiết kế nhập kịch bản whiteboard đã duyệt, giữ nguyên lời thoại và thứ tự cảnh, bỏ bước Qwen viết lại. Với brief tin tức, cần quy trình dựng riêng dùng footage và ảnh nguồn thật.
+- [ ] Hiệu năng: đo riêng thời gian từng bước trên job mới và khi chạy lại. Ưu tiên tái sử dụng cảnh còn hợp lệ trên CLI/batch (kiểm tra cả cấu hình giọng), rồi so sánh 1–2 seed trên cùng kịch bản trước khi đổi mặc định.
 - [ ] Nhạc nền: đã có `assets/music/ace_lofi_test.wav` (ACE-Step, không commit vì 11MB). Còn: sinh bài dài hơn video hoặc cắt bỏ đoạn fade+lặng cuối để lặp không hụt
 - [ ] Kiểm tra khung xem video trong UI trên trình duyệt thường (Chrome tự động hoá không tải media nên chưa xem được)
 - [ ] Thu âm giọng riêng (5–15s, sạch) bỏ vào `assets/voices/` để dùng clone
