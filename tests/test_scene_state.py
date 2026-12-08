@@ -97,7 +97,8 @@ def test_bang_trang_thai_ghi_chu(tmp_path, monkeypatch):
         (d / "image.png").write_bytes(b"x")
         (d / "scene.json").write_text(json.dumps({"narration": sc["narration"], "cues": [sc["cue"]]}))
         (d / "scene.mp4").write_bytes(b"x")
-        os.utime(d / "scene.mp4", (2e9, 2e9))
+        for f, t in (("image.png", 1e9), ("scene.json", 1e9), ("scene.mp4", 2e9)):  # mtime cố định
+            os.utime(d / f, (t, t))
     os.utime(job / "scene_02" / "image.png", (3e9, 3e9))  # ảnh mới hơn video
     monkeypatch.setattr(ui, "JOBS", tmp_path)
     assert ui.status("j").splitlines()[2:] == [

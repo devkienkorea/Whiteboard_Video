@@ -2,7 +2,7 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Claude đã triển khai (2026-12-08), chờ lượt Codex review.
+- Bước hiện tại · Review 1 ĐẠT, Claude đã sửa góp ý R1, chờ Codex review 2 đóng R1.
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
 - SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
 - Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
@@ -67,10 +67,25 @@ Thí điểm điều phối đạt khi JSON của lượt review chứa đúng S
 - Không chụp ảnh Gradio cổng 7861 (bằng chứng phụ, plan không bắt buộc).
 - Thời gian triển khai Claude · ~4 phút từ lúc duyệt tới commit. Token phiên Claude không có số liệu.
 
+### Lượt review 1 Codex · 2026-12-08
+
+- SHA gốc `ba299e2e606a3de65175301427bda24b7532af1d` → SHA bàn giao `d57aeea6d2641b6365ce84d6f284f9a6b8ca4a9f`, plan đã duyệt `6188c4bc00456ae17353de8516a2776c87896df6`.
+- Codex · 41,65 giây; 130.757 token đầu vào (gồm 93.312 cache), 1.227 token đầu ra (68 suy luận).
+- Hạ tầng · chạy bằng `tools/codex_handoff.py` từ nhánh `claude/codex-sandbox-pytest` (`86cf5857490c37a48eb8b88b014a8dfecfb2497e`, sandbox `workspace-write`; người dùng chọn cách này). Không còn lỗi `approval request failed`.
+- Kết luận Codex (nguyên văn) · "ĐẠT nghiệm thu commit `d57aeea6d2641b6365ce84d6f284f9a6b8ca4a9f` theo hồ sơ `docs/01-TRANG-THAI-VIDEO-CANH.md`. Codex đã review diff từ `ba299e2e606a3de65175301427bda24b7532af1d`, chạy đủ hai tiêu chí và xác nhận snapshot vẫn ở đúng HEAD với trạng thái Git sạch."
+- NT-1 ĐẠT (Codex chạy riêng ca mới: 1 đạt). NT-2 ĐẠT (Codex tự chạy toàn bộ: 51 đạt, 0 hỏng, 0 bỏ qua). Codex chưa lặp lại phép hoàn nguyên `ui.py`; chưa có ảnh Gradio (bằng chứng phụ).
+- Can thiệp người dùng · 1 quyết định hạ tầng (chọn sandbox `workspace-write`).
+
+### Lượt sửa Claude · 2026-12-08
+
+- R1 · ĐÃ SỬA: `test_bang_trang_thai_ghi_chu` đặt mtime cố định cho `image.png`, `scene.json` (1e9) và `scene.mp4` (2e9) của cảnh 2–3, không còn phụ thuộc đồng hồ hệ thống.
+- Pytest cùng lệnh trong worktree: 51 đạt, 0 hỏng, 0 bỏ qua.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái |
 | --- | --- | --- | --- |
+| R1 | GÓP Ý | `tests/test_scene_state.py:97`, `:100` · mtime ảnh và `scene.json` cảnh 3 lấy từ đồng hồ hệ thống, video cố định `2e9`; đồng hồ vượt mốc thì cảnh 3 bị nhận là cũ | ĐÃ SỬA (Claude), chờ Codex đóng |
 
 ## 6. Nghiệm thu
 
