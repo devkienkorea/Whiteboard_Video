@@ -98,13 +98,55 @@ def to_srt(words, max_words=6):
                      for i, c in enumerate(lines, 1))
 
 
-def align(audio, script_text, out, srt=None):
-    heard = transcribe(audio, prompt=script_text)
-    words, ratio = align_to_script(script_text, heard)
-    Path(out).write_text(json.dumps({"words": words, "heard": heard, "match_ratio": ratio}, ensure_ascii=False, indent=1))
+def _save_alignment(out, srt, words, heard, ratio, **metrics):
+    Path(out).write_text(json.dumps({"words": words, "heard": heard, "match_ratio": ratio, **metrics},
+                                    ensure_ascii=False, indent=1))
     if srt:
         Path(srt).write_text(to_srt(words))
     return words, ratio
+
+
+def align(audio, script_text, out, srt=None):
+    heard = transcribe(audio, prompt=script_text)
+    words, ratio = align_to_script(script_text, heard)
+    return _save_alignment(out, srt, words, heard, ratio)
+
+
+def align_segments(audio, segments, out, srt=None):
+    """Khớp chuỗi đọc của cả WAV, rồi gom thời gian theo token gốc."""
+    from pipeline import tts
+
+    transcript = " ".join(tts.vieneu_transcript(s["text_doc"]) if s["engine"] == "vieneu" else s["text_doc"]
+                          for s in segments)
+    heard = transcribe(audio, prompt=transcript)
+    spoken, ratio = align_to_script(transcript, heard)
+    original, guide, ranges = [], [], []
+    for segment in segments:
+        engine = segment["engine"]
+        previous = None
+        for token in tokenize(segment["text_goc"]):
+            doc = tts.reading_segments(token, engine)[0]["text_doc"]
+            reading = tts.vieneu_transcript(doc) if engine == "vieneu" else doc
+            candidates = tokenize(reading)
+            # Ngày đứng riêng có thể được normalizer thêm tiền tố "ngày".
+            # Dùng ngữ cảnh trái nếu tiền tố đó trùng ngay từ gốc trước.
+            if (engine == "vieneu" and previous and len(candidates) > 1
+                    and norm_word(candidates[0]) == norm_word(previous)):
+                pair = tokenize(tts.vieneu_transcript(f"{previous} {doc}"))
+                if pair and norm_word(pair[0]) == norm_word(previous):
+                    candidates = pair[1:]
+            start = len(guide)
+            guide.extend(candidates or [token])
+            previous = token
+            original.append(token)
+            ranges.append((start, len(guide)))
+    # Cách đọc riêng của từng token là gợi ý. So lại với toàn câu để tính
+    # các biến thể theo ngữ cảnh, ví dụ ngày đã có chữ "ngày" đứng trước.
+    timed, _ = align_to_script(" ".join(guide), spoken)
+    words = [{"word": token, "start": timed[a]["start"], "end": timed[b - 1]["end"]}
+             for token, (a, b) in zip(original, ranges)]
+    return _save_alignment(out, srt, words, heard, ratio, transcript=transcript,
+                           matched_tokens=round(ratio * len(spoken)), total_tokens=len(spoken))
 
 
 def main():

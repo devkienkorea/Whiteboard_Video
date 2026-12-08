@@ -94,12 +94,14 @@ def regions(d, sc):
     return None
 
 
-def scene_config(d, sc, voice=None, style=None):
+def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
     saved = read_json(d / "scene.json")
     opts = saved.get("tts", {})
-    # Giữ thiết lập hiệu lực của cảnh. Voice từ CLI/UI chọn giọng VieNeu.
-    if voice is not None:
-        opts = {**opts, "engine": "vieneu", "voice": voice}
+    # Mặc định dùng thiết lập cảnh. Chọn engine khác thì lấy giọng mặc định của engine đó.
+    if tts_engine is not None or voice is not None:
+        engine = tts_engine or opts.get("engine", "vieneu")
+        if voice is not None or engine != opts.get("engine", "vieneu"):
+            opts = {**opts, "engine": engine, "voice": voice}
     options = tts.options(opts)
     els = elements(sc)
     config = {"image": "image.png", "narration": sc["narration"], "cues": [e["cue"] for e in els],
@@ -124,10 +126,12 @@ def voice_inputs(sc):
             release = None
     else:
         release = platform.mac_ver()[0]
+    normalizer_release = version("sea-g2p") if engine == "vieneu" and release else None
     if engine == "vieneu" and Path(voice).suffix.lower() in tts.AUDIO_EXT:
         reference = digest(tts.ROOT / voice)
     return {**opts, "voice": voice if reference is None else None, "reference_sha256": reference,
-            "model": model, "release": release, "sentences": tts.spoken_sentences(sc["narration"])}
+            "model": model, "release": release, "normalizer_release": normalizer_release,
+            "segments": tts.reading_segments(sc["narration"], engine)}
 
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
@@ -154,20 +158,20 @@ def scene_mark(d, sc):
         return None
 
 
-def scene_state(job, i, voice=None):
+def scene_state(job, i, voice=None, *, tts_engine=None):
     d = scene_dir(job, i)
     if not (d / "image.png").is_file() or not (d / "scene.mp4").is_file():
         return "missing"
-    sc = scene_config(d, load_script(job)["scenes"][i], voice)
+    sc = scene_config(d, load_script(job)["scenes"][i], voice, tts_engine=tts_engine)
     return "ok" if scene_mark(d, sc) else "stale"
 
 
-def final_inputs(job, music=None, voice=None, style=None):
+def final_inputs(job, music=None, voice=None, style=None, *, tts_engine=None):
     script = load_script(job)
     stamps = []
     for i, sc in enumerate(script["scenes"]):
         d = scene_dir(job, i)
-        stamp = scene_mark(d, scene_config(d, sc, voice, style))
+        stamp = scene_mark(d, scene_config(d, sc, voice, style, tts_engine=tts_engine))
         if not stamp:
             return None
         stamps.append(stamp)
@@ -175,11 +179,11 @@ def final_inputs(job, music=None, voice=None, style=None):
             "music_volume": MUSIC_VOLUME, "transition": TRANSITION, "transition_seconds": TRANSITION_SECONDS}
 
 
-def final_valid(job, music=None, voice=None, style=None):
+def final_valid(job, music=None, voice=None, style=None, *, tts_engine=None):
     job = Path(job)
     if not (job / "final.json").is_file():
         return False
     try:
-        return bool(valid(job / "final.mp4", "final.json", final_inputs(job, music, voice, style)))
+        return bool(valid(job / "final.mp4", "final.json", final_inputs(job, music, voice, style, tts_engine=tts_engine)))
     except (OSError, KeyError, TypeError, ValueError):
         return False

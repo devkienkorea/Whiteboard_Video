@@ -11,7 +11,7 @@ Kịch bản và ảnh đã có được giữ lại. WAV, video cảnh và fina
 Mỗi bước nặng (LLM, sinh ảnh, giọng + whisper) chạy trong 1 tiến trình con riêng: xong là thoát,
 macOS thu hồi hết bộ nhớ → các model không bao giờ nằm cùng lúc trong RAM (vừa 32GB).
 
-Chạy: python make_video.py "Tại sao nên uống nước buổi sáng" [--seeds 2] [--voice "Ngọc Huyền"] [--music nhac.mp3]
+Chạy: python make_video.py "Tại sao nên uống nước buổi sáng" [--seeds 2] [--tts-engine vieneu] [--voice "Ngọc Huyền"] [--music nhac.mp3]
       [--style ink]   (color = nét đen + tô màu, ink = chỉ nét đen như whiteboard cổ điển)
       --voice assets/voices/giong-cua-toi.wav → clone giọng từ file ghi âm
 """
@@ -220,7 +220,7 @@ def gen_images(job, scenes, seeds=2, model="flux2-klein-4b", style="color"):
     isolated(_gen_images, items, seeds, model, style)
 
 
-def build_scenes(job, scenes, voice="Ngọc Huyền", style=None, *, force=False, report=None):
+def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=None, tts_engine=None):
     from pipeline import scene
 
     job = Path(job)
@@ -235,7 +235,7 @@ def build_scenes(job, scenes, voice="Ngọc Huyền", style=None, *, force=False
     try:
         for i in scenes:
             d = scene_dir(job, i)
-            sc = validity.scene_config(d, script["scenes"][i], voice, style)
+            sc = validity.scene_config(d, script["scenes"][i], voice, style, tts_engine=tts_engine)
             configs[d] = (i, sc)
             row = rows[d.name] = {"tts": {"seconds": 0.0, "reason": "WAV hợp lệ"},
                                   "render": {"seconds": 0.0, "reason": "Chưa kiểm tra cảnh"},
@@ -349,8 +349,8 @@ def finish(job, music=None, *, report=None):
             validity.write_json(job / "timings.json", report)
 
 
-def make(topic=None, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_model="flux2-klein-4b", job=None,
-         music=None, style="color", *, script_path=None):
+def make(topic=None, seeds=2, voice=None, seconds=(45, 70), image_model="flux2-klein-4b", job=None,
+         music=None, style="color", *, script_path=None, tts_engine=None):
     t_all = time.perf_counter()
     steps = {"script": 0.0, "images": 0.0}
     report = {"steps": steps}
@@ -379,7 +379,7 @@ def make(topic=None, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_mo
             steps["images"] = time.perf_counter() - start
 
         print("③ Kiểm tra và dựng cảnh...")
-        build_scenes(job, range(n), voice, style, report=report)
+        build_scenes(job, range(n), voice, style, report=report, tts_engine=tts_engine)
         final = finish(job, music, report=report)
         print(f"④ Xong: {final}  (tổng {time.perf_counter() - t_all:.0f}s)")
         return final
@@ -395,7 +395,8 @@ def main():
     source.add_argument("topic", nargs="?")
     source.add_argument("--script", type=Path, help="file JSON kịch bản đã duyệt")
     ap.add_argument("--seeds", type=int, default=2, help="số ảnh thử mỗi cảnh, giữ ảnh điểm cao nhất")
-    ap.add_argument("--voice", default="Ngọc Huyền")
+    ap.add_argument("--tts-engine", choices=list(validity.tts.DEFAULT_VOICE))
+    ap.add_argument("--voice")
     ap.add_argument("--seconds", default="45,70")
     ap.add_argument("--image-model", choices=image_gen.MODELS, default="flux2-klein-4b")
     ap.add_argument("--job", help="thư mục job (mặc định jobs/<slug chủ đề>)")
@@ -405,7 +406,7 @@ def main():
     try:
         seconds = (45, 70) if args.script else tuple(int(x) for x in args.seconds.split(","))
         make(args.topic, args.seeds, args.voice, seconds, args.image_model, args.job,
-             args.music, args.style, script_path=args.script)
+             args.music, args.style, script_path=args.script, tts_engine=args.tts_engine)
     except (OSError, ValueError) as e:
         if not args.script:
             raise

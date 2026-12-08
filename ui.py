@@ -1,9 +1,10 @@
 """Web UI duyệt từng bước: kịch bản → ảnh → dựng cảnh → xuất video, sửa/làm lại từng phần trước khi đi tiếp.
 
-Chạy: .venv/bin/python ui.py   → mở http://127.0.0.1:7860
+Chạy: .venv/bin/python ui.py [--tts-engine vieneu]   → mở http://127.0.0.1:7860
 Mọi trạng thái nằm trong jobs/<slug>/ (giống make_video.py): tắt UI rồi mở lại vẫn làm tiếp được,
 và job làm dở bằng UI vẫn chạy tiếp được bằng make_video.py. Bước nặng vẫn chạy trong tiến trình con riêng.
 """
+import argparse
 import json
 import shutil
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 import gradio as gr
 
 import make_video as mv
-from pipeline import cover, image_gen, script_llm, validity
+from pipeline import cover, image_gen, script_llm, tts, validity
 
 JOBS = mv.ROOT / "jobs"
 MUSIC = mv.ROOT / "assets" / "music"
@@ -24,10 +25,10 @@ def _list_voices():
     return tts.load_vieneu().list_preset_voices()  # [(nhãn hiển thị, tên giọng)]
 
 
-def voice_choices(presets):
-    """Giọng riêng trong assets/voices/ (clone) lên đầu, rồi tới giọng có sẵn của VieNeu."""
-    from pipeline import tts
-
+def voice_choices(presets, engine="vieneu"):
+    """Lựa chọn giọng của engine, giọng clone lên đầu danh sách VieNeu."""
+    if engine != "vieneu":
+        return [tts.DEFAULT_VOICE[engine]]
     return [(f"🎙 {Path(p).stem} (giọng riêng)", p) for p in tts.custom_voices()] + presets
 
 
@@ -45,8 +46,8 @@ def need(job):
     return JOBS / job
 
 
-def scene_state(job, i, voice=None):
-    return validity.scene_state(job, i, voice)
+def scene_state(job, i, voice=None, tts_engine=None):
+    return validity.scene_state(job, i, voice, tts_engine=tts_engine)
 
 
 def format_elements(els):
@@ -63,7 +64,7 @@ def parse_elements(text):
     return els
 
 
-def status(job):
+def status(job, voice=None, tts_engine=None):
     if not job:
         return "Chọn job có sẵn, dán JSON hoặc viết kịch bản cho chủ đề mới."
     job = JOBS / job
@@ -71,7 +72,7 @@ def status(job):
     rows = ["| Cảnh | Ảnh | Video cảnh |", "|---|---|---|"]
     for i in range(len(mv.load_script(job)["scenes"])):
         has_img = (mv.scene_dir(job, i) / "image.png").exists()
-        rows.append(f"| {i + 1} | {'✓' if has_img else '–'} | {label[scene_state(job, i)]} |")
+        rows.append(f"| {i + 1} | {'✓' if has_img else '–'} | {label[scene_state(job, i, voice, tts_engine)]} |")
     if (job / "final.mp4").exists():
         rows.append("\nĐã có `final.mp4` (xem tab 4).")
     return "\n".join(rows)
@@ -168,21 +169,21 @@ def gen_more(job, scene, seeds, model, style):
 
 # --- 3. dựng cảnh ---
 
-def build(job, scene, voice, which):
+def build(job, scene, voice, which, tts_engine=None):
     job_dir = need(job)
     n = len(mv.load_script(job_dir)["scenes"])
     if which == "this":
         todo = [int(scene) - 1]
     elif which == "pending":
-        todo = [i for i in range(n) if scene_state(job_dir, i, voice) != "ok"]
+        todo = [i for i in range(n) if scene_state(job_dir, i, voice, tts_engine) != "ok"]
     else:
         todo = list(range(n))
     no_img = [i + 1 for i in todo if not (mv.scene_dir(job_dir, i) / "image.png").exists()]
     if no_img:
         raise gr.Error(f"Cảnh {no_img} chưa có ảnh (tab 2).")
     if todo:
-        mv.build_scenes(job_dir, todo, voice, force=which != "pending")
-    return (*scene_view(job, scene), status(job))
+        mv.build_scenes(job_dir, todo, voice, force=which != "pending", tts_engine=tts_engine)
+    return (*scene_view(job, scene), status(job, voice, tts_engine))
 
 
 # --- 4. xuất ---
@@ -207,7 +208,7 @@ def export(job, music):
     return str(final), cover_view(job), status(job)
 
 
-def build_ui(voices):
+def build_ui(voices, default_engine="vieneu"):
     with gr.Blocks(title="Whiteboard video") as demo:
         gr.Markdown("# Whiteboard video")
         with gr.Row():
@@ -245,7 +246,10 @@ def build_ui(voices):
                         paths = gr.State([])
                     with gr.Tab("3. Dựng cảnh"):
                         with gr.Row():
-                            voice = gr.Dropdown(voice_choices(voices), value="Ngọc Huyền",
+                            tts_engine = gr.Dropdown(list(tts.DEFAULT_VOICE), value=default_engine,
+                                                     label="Engine giọng đọc")
+                            voice = gr.Dropdown(voice_choices(voices, default_engine),
+                                                value=tts.DEFAULT_VOICE[default_engine],
                                                 label="Giọng đọc (file ghi âm trong assets/voices/ = clone)")
                             this_btn = gr.Button("Dựng cảnh này", variant="primary")
                             pending_btn = gr.Button("Dựng các cảnh chưa xong / cũ")
@@ -275,15 +279,22 @@ def build_ui(voices):
         missing_btn.click(gen_missing, [job, seeds, model, style], info, **heavy).then(scene_view, [job, scene], view)
         more_btn.click(gen_more, [job, scene, seeds, model, style], [*view, info], **heavy)
         for btn, which in ((this_btn, "this"), (pending_btn, "pending"), (all_btn, "all")):
-            btn.click(build, [job, scene, voice, gr.State(which)], [*view, info], **heavy)
+            btn.click(build, [job, scene, voice, gr.State(which), tts_engine], [*view, info], **heavy)
         export_btn.click(export, [job, music], [final, cover_img, info], **heavy)
         cover_btn.click(make_cover, [job, scene], cover_img)
         job.change(cover_view, job, cover_img)
         demo.load(lambda: gr.update(choices=music_files()), None, music)
-        demo.load(lambda: gr.update(choices=voice_choices(voices)), None, voice)  # thấy giọng mới bỏ vào mà không cần khởi động lại
+        tts_engine.change(
+            lambda engine: gr.update(choices=voice_choices(voices, engine), value=tts.DEFAULT_VOICE[engine]),
+            tts_engine, voice).then(status, [job, voice, tts_engine], info)
+        voice.input(status, [job, voice, tts_engine], info)
+        demo.load(lambda engine: gr.update(choices=voice_choices(voices, engine)), tts_engine, voice)
     return demo
 
 
 if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--tts-engine", choices=list(tts.DEFAULT_VOICE), default="vieneu")
+    args = ap.parse_args()
     voices = mv.isolated(_list_voices)
-    build_ui(voices).queue().launch(inbrowser=True, allowed_paths=[str(JOBS)])
+    build_ui(voices, args.tts_engine).queue().launch(inbrowser=True, allowed_paths=[str(JOBS)])

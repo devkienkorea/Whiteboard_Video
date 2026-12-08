@@ -57,7 +57,7 @@ def calls(monkeypatch):
     monkeypatch.setattr(mv, "finish_audio", audio)
     monkeypatch.setattr(v, "video_duration", lambda path: 1.0)
     monkeypatch.setattr(tts, "synthesize", synth)
-    monkeypatch.setattr(scene.align, "align", lambda *args: ([], 1))
+    monkeypatch.setattr(scene.align, "align_segments", lambda *args: ([], 1))
     monkeypatch.setattr(scene.align, "find_cue", lambda *args: 0)
     monkeypatch.setattr(scene.render, "render", render_scene)
     monkeypatch.setattr(scene.cv2, "imread", lambda *args: None)
@@ -227,7 +227,7 @@ def test_nt5_fallback_va_timings(job, calls, monkeypatch, stderr, fallback):
 
 _concat = mv.concat
 _render = render.render
-_align = align.align
+_align = align.align_segments
 _find_cue = align.find_cue
 
 
@@ -270,7 +270,7 @@ def test_nt1_doi_toc_do_va_thu_tu_canh(job, calls):
     assert not v.final_valid(job)
 
 
-def test_nt3_doi_cach_viet_giu_chuoi_doc(job, calls):
+def test_gd2_doi_cach_viet_doi_chuoi_gui_vieneu(job, calls):
     script = v.load_script(job)
     script["scenes"][0]["narration"] = "Uống 1 cốc nước."
     v.write_json(job / "script.json", script)
@@ -279,7 +279,8 @@ def test_nt3_doi_cach_viet_giu_chuoi_doc(job, calls):
     script["scenes"][0]["narration"] = "Uống một cốc nước."
     v.write_json(job / "script.json", script)
     mv.make("job", job=job)
-    assert calls == ["_build_scenes", ("render", "scene_01"), "concat", "audio"]
+    assert calls == ["build_voices", ("tts", "Uống một cốc nước."), "_build_scenes",
+                     ("render", "scene_01"), "concat", "audio"]
 
 
 def test_nt2_loi_chuan_am_luong_giu_final_cu(job, calls, monkeypatch):
@@ -343,7 +344,8 @@ def test_gd1_nt4_nhap_lai_doi_canh_va_so_canh(job, calls, monkeypatch):
     mv.import_script(src.read_text(), job)
     assert [v.scene_state(job, i) for i in range(3)] == ["ok", "stale", "ok"]
     mv.make(job=job, script_path=src)
-    assert calls == ["_build_scenes", ("render", "scene_02"), ("ghép", ["scene_01", "scene_02", "scene_03"]),
+    assert calls == ["build_voices", ("tts", "  Cảnh 2 có đồng hồ.  "), "_build_scenes",
+                     ("render", "scene_02"), ("ghép", ["scene_01", "scene_02", "scene_03"]),
                      "concat", "audio"]
     calls.clear()
 
@@ -371,20 +373,59 @@ def test_gd1_nt5_phu_de_chu_goc(job, calls, monkeypatch):
                                      "image_sha256": v.digest(d / "image.png")})
 
     def transcribe(audio, prompt):
-        assert prompt == narration
+        assert prompt == tts.vieneu_transcript(narration)
         return [{"word": word, "start": i / 4, "end": (i + 1) / 4}
-                for i, word in enumerate(tts.normalize(narration).split())]
+                for i, word in enumerate(prompt.split())]
 
     def render_scene(d, out, **opts):
         assert opts["text"] == "Ngủ đủ 8 tiếng"
         assert [w["word"] for w in opts["words"]] == narration.split()
         out.write_bytes(b"video")
 
-    monkeypatch.setattr(scene.align, "align", _align)
+    monkeypatch.setattr(scene.align, "align_segments", _align)
     monkeypatch.setattr(scene.align, "find_cue", _find_cue)
     monkeypatch.setattr(align, "transcribe", transcribe)
     monkeypatch.setattr(scene.render, "render", render_scene)
     mv.make("Nghỉ", job=job)
-    assert v.voice_inputs(v.read_json(d / "scene.json"))["sentences"] == tts.spoken_sentences(narration)
+    assert v.voice_inputs(v.read_json(d / "scene.json"))["segments"] == tts.reading_segments(narration, "vieneu")
     assert "8/12/2026," in (d / "subs.srt").read_text()
     assert "10.000đ." in (d / "subs.srt").read_text()
+
+
+def test_gd2_engine_chi_dung_lai_canh_lech_dau(job, calls, monkeypatch):
+    import ui
+
+    mv.make("job", job=job, tts_engine="vieneu")
+    mv.build_scenes(job, [0], tts_engine="piper")
+    calls.clear()
+    monkeypatch.setattr(ui, "JOBS", job.parent)
+    monkeypatch.setattr(ui, "scene_view", lambda *_: ())
+    assert [ui.scene_state(job, i, tts_engine="piper") for i in range(2)] == ["ok", "stale"]
+    ui.build(job.name, 1, None, "pending", "piper")
+    assert [call for call in calls if isinstance(call, tuple)] == [("tts", "Lời 1."), ("render", "scene_02")]
+    for i in range(2):
+        config = v.read_json(v.scene_dir(job, i) / "scene.json")
+        assert config["tts"]["voice"] == tts.DEFAULT_VOICE["piper"]
+    mv.finish(job)
+    calls.clear()
+    monkeypatch.setattr(batch, "log", lambda msg: None)
+    assert batch.run(["job"], job=job, tts_engine="piper") == ([], ["job"], [])
+    assert not calls
+    assert batch.run(["job"], job=job, tts_engine="vieneu") == (["job"], [], [])
+    assert calls.count("build_voices") == 1
+
+
+def test_gd2_dau_wav_cu_thieu_doan_dung_lai_mot_lan(job, calls):
+    mv.make("job", job=job)
+    d = v.scene_dir(job, 0)
+    stamp = v.read_json(d / "voice.json")
+    stamp["inputs"]["sentences"] = ["Lời không."]
+    del stamp["inputs"]["segments"]
+    v.write_json(d / "voice.json", stamp)
+    calls.clear()
+    mv.make("job", job=job)
+    assert ("tts", "Lời 0.") in calls
+    assert ("tts", "Lời 1.") not in calls
+    calls.clear()
+    mv.make("job", job=job)
+    assert not calls

@@ -30,7 +30,7 @@ DEFAULT_VOICE = {"vieneu": "Ngọc Huyền", "piper": "vi_VN-vais1000-medium", "
 
 DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 UNITS = [(10**9, "tỷ"), (10**6, "triệu"), (1000, "nghìn")]
-# ký hiệu đơn vị đứng sau số → chữ (VieNeu đọc "độ C" đúng, phụ đề vẫn dễ đọc)
+# Ký hiệu đơn vị đứng sau số → chữ cho Piper và say.
 MEASURES = {"°C": "độ C", "°F": "độ F", "°": "độ", "km/h": "ki-lô-mét một giờ", "km": "ki-lô-mét",
             "cm": "xen-ti-mét", "mm": "mi-li-mét", "kg": "ki-lô-gam", "mg": "mi-li-gam", "ml": "mi-li-lít"}
 MEASURE_RE = re.compile(r"(\d)\s*(" + "|".join(re.escape(u) for u in MEASURES) + r")(?![\w/])")
@@ -86,11 +86,6 @@ def normalize(text):
     for sym, word in (("&", " và "), ("+", " cộng "), ("=", " bằng "), ("/", " trên ")):
         text = text.replace(sym, word)
     return re.sub(r"\s+", " ", text).strip()
-
-
-def split_sentences(text):
-    parts = re.split(r"(?<=[.!?…])\s+", text.strip())
-    return [p for p in parts if p.strip()]
 
 
 _vieneu = None
@@ -216,14 +211,43 @@ def options(opts):
             "speed": opts.get("speed", 1.0), "pause": opts.get("pause", 0.25)}
 
 
-def spoken_sentences(text):
-    return [normalize(s) for s in split_sentences(text)]
+def _patch_vieneu(text):
+    text = re.sub(r"(?<=\w)[ \t]*—[ \t]*(?=\w)", ", ", text)
+    text = re.sub(r"(?<![\w./])(\d+)\.(\d{1,2})(?=\s+lít\b)", r"\1,\2", text, flags=re.I)
+    text = re.sub(r"(?<![\w$])\$(\d+)(?![\w,]|\.\d)", r"\1 đô la Mỹ", text)
+    return re.sub(r"\bQ([1-4])/(\d{4})\b", r"quý \1 năm \2", text, flags=re.I)
+
+
+def reading_segments(text, engine):
+    """Mỗi đoạn ứng với một lần gọi engine, giữ cả khoảng trắng của lời gốc."""
+    return [{"lang": "vi", "engine": engine, "text_goc": part,
+             "text_doc": _patch_vieneu(part) if engine == "vieneu" else normalize(part)}
+            for part in re.split(r"(?<=[.!?…])(?=\s+\S)", text) if part.strip()]
+
+
+@lru_cache(maxsize=1024)
+def vieneu_transcript(text):
+    """Lấy chữ ngay trước G2P, cùng bước chuẩn hoá với VieNeu v3 Turbo."""
+    from vieneu_utils.phonemize_text import normalize_to_chunks_v3_with_gaps
+
+    chunks, _ = normalize_to_chunks_v3_with_gaps(text)
+    normalizer = _vieneu_normalizer()
+    parts = [normalizer.normalize(fragment, punc_norm="<|emotion_" not in chunk)
+             for chunk in chunks for fragment in re.split(r"<\|emotion_\d+\|>", chunk) if fragment.strip()]
+    return re.sub(r"</?en>", "", " ".join(parts))
+
+
+@lru_cache(maxsize=1)
+def _vieneu_normalizer():
+    from sea_g2p import Normalizer
+
+    return Normalizer(lang="vi")
 
 
 def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
     """Đọc text → WAV. Trả về thời lượng (giây)."""
     voice = voice or DEFAULT_VOICE[engine]
-    sentences = spoken_sentences(text)
+    sentences = [part["text_doc"] for part in reading_segments(text, engine)]
     synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
     clips, sr = synth(sentences, voice, speed)
     gap = np.zeros(int(pause * sr), np.float32)
