@@ -102,9 +102,12 @@ def scene_config(d, sc, voice=None, style=None):
         opts = {**opts, "engine": "vieneu", "voice": voice}
     options = tts.options(opts)
     els = elements(sc)
-    return {"image": "image.png", "narration": sc["narration"], "cues": [e["cue"] for e in els],
-            "objects": [e["object"] for e in els], "regions": regions(d, sc),
-            "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color", "tts": options}
+    config = {"image": "image.png", "narration": sc["narration"], "cues": [e["cue"] for e in els],
+              "objects": [e["object"] for e in els], "regions": regions(d, sc),
+              "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color", "tts": options}
+    if sc.get("subtitle_source") == "original":
+        config["subtitle_source"] = "original"
+    return config
 
 
 def voice_inputs(sc):
@@ -129,11 +132,14 @@ def voice_inputs(sc):
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
     strokes = d / "strokes.json"
+    render = {"version": 1, "lead": lead}
+    if sc.get("subtitle_source") == "original":
+        render["subtitle_source"] = "original"
     return {"voice": wav, "image_sha256": digest(d / sc["image"]), "narration": sc["narration"],
             "cues": sc.get("cues", []), "objects": sc.get("objects", []), "regions": sc.get("regions"),
             "text": sc.get("text", "").strip(), "style": sc.get("style", "color"),
             "strokes_sha256": digest(strokes) if strokes.is_file() else None,
-            "render": {"version": 1, "lead": lead}}
+            "render": render}
 
 
 def scene_mark(d, sc):

@@ -109,16 +109,17 @@ def run(scene_path, lead=LEAD, *, timings=None):
     n_elem = len(json.loads(meta_path.read_text())["elements"])
     step("strokes_seconds", f"tách nét: {n_elem} vật thể")
 
-    # 2. mốc thời gian từng từ (khớp với lời đã chuẩn hoá — đúng như TTS đã đọc)
-    spoken = tts.normalize(sc["narration"])
-    words, ratio = align.align(voice_wav, spoken, job / "words.json", job / "subs.srt")
+    # 2. Cảnh nhập đặt mốc trực tiếp theo chữ gốc để giữ cách viết trên phụ đề.
+    original = sc.get("subtitle_source") == "original"
+    transcript = sc["narration"] if original else tts.normalize(sc["narration"])
+    words, ratio = align.align(voice_wav, transcript, job / "words.json", job / "subs.srt")
     step("align_seconds", f"whisper: khớp {ratio:.0%} kịch bản")
 
     # 3. mốc bắt đầu vẽ từng vật thể
     starts, after = [], 0.0
     for i in range(n_elem):
         cue = cues[i] if i < len(cues) else None
-        t = align.find_cue(words, tts.normalize(cue), after) if cue else None
+        t = align.find_cue(words, cue if original else tts.normalize(cue), after) if cue else None
         if cue and t is None:
             print(f"  ! không tìm thấy cụm '{cue}' trong lời đọc → vẽ ngay sau vật trước")
         if t is not None:

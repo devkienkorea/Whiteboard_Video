@@ -127,6 +127,12 @@ def _write_script(topic, seconds, path):
     Path(path).write_text(json.dumps(script, ensure_ascii=False, indent=1))
 
 
+def _fill_script(script):
+    from pipeline.script_llm import ScriptWriter
+
+    return ScriptWriter().fill(script)
+
+
 def _gen_images(items, seeds, model, style):
     gen = image_gen.Generator(model)
     for subject, d in items:
@@ -176,6 +182,35 @@ def _build_scenes(scene_files):
 def write_script(job, topic, seconds=(45, 70)):
     Path(job).mkdir(parents=True, exist_ok=True)
     isolated(_write_script, topic, seconds, str(Path(job) / "script.json"))
+
+
+def import_script(raw, job=None):
+    """Nhập JSON đã duyệt vào job và trả thư mục cùng cảnh báo."""
+    from pipeline import script_llm
+
+    script = script_llm.parse_import(raw)
+    original = [sc["narration"] for sc in script["scenes"]]
+    if any(key not in sc for sc in script["scenes"] for key in script_llm.OPTIONAL_FIELDS):
+        filled = isolated(_fill_script, script)
+        for i, sc in enumerate(filled["scenes"], 1):
+            if sc["narration"] != original[i - 1]:
+                raise ValueError(f"Cảnh {i}: lời gốc đã đổi sau khi điền trường thiếu.")
+        script = script_llm.parse_import(json.dumps(filled, ensure_ascii=False))
+    errors = script_llm.validate(script, imported=True)
+    hard_errors = [error for error in errors if not script_llm.only_soft([error])]
+    if hard_errors:
+        raise ValueError("\n".join(hard_errors))
+    warnings = errors
+    for i, sc in enumerate(script["scenes"], 1):
+        words = len(sc["narration"].split())
+        if words > 45:
+            warnings.append(f"Cảnh {i}: lời thoại có {words} từ, có thể quá dài.")
+        sc["subtitle_source"] = "original"
+    script["topic"] = script["title"]
+    job = Path(job) if job else ROOT / "jobs" / slugify(script["title"])
+    job.mkdir(parents=True, exist_ok=True)
+    validity.write_json(job / "script.json", script)
+    return job, warnings
 
 
 def gen_images(job, scenes, seeds=2, model="flux2-klein-4b", style="color"):
@@ -314,12 +349,18 @@ def finish(job, music=None, *, report=None):
             validity.write_json(job / "timings.json", report)
 
 
-def make(topic, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_model="flux2-klein-4b", job=None,
-         music=None, style="color"):
-    job = Path(job) if job else ROOT / "jobs" / slugify(topic)
+def make(topic=None, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_model="flux2-klein-4b", job=None,
+         music=None, style="color", *, script_path=None):
     t_all = time.perf_counter()
     steps = {"script": 0.0, "images": 0.0}
     report = {"steps": steps}
+    if script_path is not None:
+        job, warnings = import_script(Path(script_path).read_text(encoding="utf-8"), job)
+        steps["script"] = time.perf_counter() - t_all
+        for warning in warnings:
+            print(f"  ! {warning}")
+    else:
+        job = Path(job) if job else ROOT / "jobs" / slugify(topic)
     try:
         if not (job / "script.json").exists():
             print("① Viết kịch bản...")
@@ -350,7 +391,9 @@ def make(topic, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_model="
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("topic")
+    source = ap.add_mutually_exclusive_group(required=True)
+    source.add_argument("topic", nargs="?")
+    source.add_argument("--script", type=Path, help="file JSON kịch bản đã duyệt")
     ap.add_argument("--seeds", type=int, default=2, help="số ảnh thử mỗi cảnh, giữ ảnh điểm cao nhất")
     ap.add_argument("--voice", default="Ngọc Huyền")
     ap.add_argument("--seconds", default="45,70")
@@ -359,8 +402,14 @@ def main():
     ap.add_argument("--music", help="file nhạc nền không bản quyền (mp3/wav...), bỏ trống = không nhạc")
     ap.add_argument("--style", choices=list(image_gen.STYLES), default="color", help="kiểu hình vẽ")
     args = ap.parse_args()
-    make(args.topic, args.seeds, args.voice, tuple(int(x) for x in args.seconds.split(",")), args.image_model, args.job,
-         args.music, args.style)
+    try:
+        seconds = (45, 70) if args.script else tuple(int(x) for x in args.seconds.split(","))
+        make(args.topic, args.seeds, args.voice, seconds, args.image_model, args.job,
+             args.music, args.style, script_path=args.script)
+    except (OSError, ValueError) as e:
+        if not args.script:
+            raise
+        ap.error(str(e))
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ from pathlib import Path
 
 LLM_MODEL = "mlx-community/Qwen3.6-35B-A3B-4bit"
 CUE_GAP = 4  # số từ tối thiểu giữa 2 cue liên tiếp (~1.5s đọc) — sát hơn thì vật sau vẽ trễ lời
+OPTIONAL_FIELDS = ("image_subject", "elements", "on_screen_text")
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 
 # 1 âm tiết tiếng Việt: phụ âm đầu + 1–3 nguyên âm + phụ âm cuối
 _V = "aàáảãạăằắẳẵặâầấẩẫậeèéẻẽẹêềếểễệiìíỉĩịoòóỏõọôồốổỗộơờớởỡợuùúủũụưừứửữựyỳýỷỹỵ"
@@ -87,53 +89,98 @@ def extract_json(text):
     return json.loads(m.group(0))
 
 
-def validate(script, n_min, n_max, w_min, w_max):
-    """Trả về danh sách lỗi (rỗng = hợp lệ). Tự sửa các lỗi nhỏ tại chỗ."""
+def validate(script, n_min=5, n_max=8, w_min=0, w_max=float("inf"), *, imported=False):
+    """Trả lỗi kịch bản. Chỉ chỉnh trường hình/chữ/cue ở luồng viết theo chủ đề."""
     errors = []
     scenes = script.get("scenes")
-    if not isinstance(scenes, list) or not (n_min <= len(scenes) <= n_max):
+    if not imported and (not isinstance(scenes, list) or not n_min <= len(scenes) <= n_max):
         return [f"cần {n_min}–{n_max} cảnh trong 'scenes'"]
     words = 0
     for i, sc in enumerate(scenes, 1):
         nar = str(sc.get("narration", "")).strip()
         subj = str(sc.get("image_subject", "")).strip()
         text = str(sc.get("on_screen_text", "")).strip()
-        sc["narration"], sc["image_subject"], sc["on_screen_text"] = nar, subj, text
         els = sc.get("elements")
         if not isinstance(els, list) or not 1 <= len(els) <= 3:
             errors.append(f"cảnh {i}: 'elements' cần 1–3 vật thể")
             els = []
         els = [{"cue": str(e.get("cue", "")).strip(), "object": str(e.get("object", "")).strip()}
                for e in els if isinstance(e, dict)]
-        sc["elements"] = sorted(els, key=lambda e: phrase_index(nar, e["cue"]))  # theo thứ tự được nói
+        ordered = sorted(els, key=lambda e: phrase_index(nar, e["cue"]))
+        if not imported:
+            sc["image_subject"], sc["on_screen_text"], sc["elements"] = subj, text, ordered
+        elif els != ordered:
+            errors.append(f"cảnh {i}: 'elements' cần theo thứ tự cue xuất hiện trong lời.")
         n = len(nar.split())
         words += n
-        if not 8 <= n <= 45:
+        if not imported and not 8 <= n <= 45:
             errors.append(f"cảnh {i}: narration có {n} từ, cần 12–35")
-        if glued := glued_words(nar):
+        if not imported and (glued := glued_words(nar)):
             errors.append(f"cảnh {i}: narration có từ dính tiếng Anh {glued}, viết lại bằng tiếng Việt")
         if not subj or re.search(r"[À-ỹđĐ]", subj):
             errors.append(f"cảnh {i}: image_subject phải là tiếng Anh, không rỗng")
-        if len(text.split()) > 6 or len(text) > 32:
+        if len(text.split()) > (5 if imported else 6) or len(text) > 32:
             errors.append(f"cảnh {i}: on_screen_text '{text}' quá dài, tối đa 5 từ")
         for e in els:
             if not contains_phrase(nar, e["cue"]):
                 errors.append(f"cảnh {i}: cue '{e['cue']}' không có nguyên văn trong narration")
             if not contains_phrase(subj, e["object"]):
                 errors.append(f"cảnh {i}: object '{e['object']}' không có nguyên văn trong image_subject")
-        for a, b in zip(sc["elements"], sc["elements"][1:]):
+        for a, b in zip(ordered, ordered[1:]):
             ia, ib = phrase_index(nar, a["cue"]), phrase_index(nar, b["cue"])
             if ia >= 0 and ib >= 0 and ib - ia < CUE_GAP:
                 errors.append(f"cảnh {i}: cue '{a['cue']}' và '{b['cue']}' cách nhau {ib - ia} từ, cần ≥{CUE_GAP}"
                               " — bớt vật thể hoặc chọn cue xa nhau hơn")
-    if not (w_min * 0.8 <= words <= w_max * 1.2):
+    if not imported and not w_min * 0.8 <= words <= w_max * 1.2:
         errors.append(f"tổng {words} từ, cần {w_min}–{w_max}")
     return errors
 
 
+def parse_import(raw):
+    """Đọc JSON nhập và kiểm kiểu dữ liệu trước khi gọi model."""
+    try:
+        script = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"JSON lỗi tại dòng {e.lineno}, cột {e.colno}: {e.msg}") from e
+    if not isinstance(script, dict) or script.keys() - {"topic"} != {"title", "scenes"}:
+        raise ValueError("JSON cần đúng hai khóa 'title' và 'scenes'.")
+    script.pop("topic", None)
+    if not isinstance(script["title"], str) or not script["title"].strip():
+        raise ValueError("'title' cần là chuỗi có nội dung.")
+    if not isinstance(script["scenes"], list) or not script["scenes"]:
+        raise ValueError("'scenes' cần là mảng có ít nhất một cảnh.")
+    for i, sc in enumerate(script["scenes"], 1):
+        if not isinstance(sc, dict) or sc.keys() - {"narration", "subtitle_source", *OPTIONAL_FIELDS}:
+            raise ValueError(f"Cảnh {i}: cần object có các khóa đúng schema.")
+        sc.pop("subtitle_source", None)
+        narration = sc.get("narration")
+        if not isinstance(narration, str) or not narration.strip():
+            raise ValueError(f"Cảnh {i}: 'narration' cần là chuỗi có nội dung.")
+        if HANGUL.search(narration):
+            raise ValueError(f"Cảnh {i}: lời có Hangul, chưa có engine đọc tiếng Hàn.")
+        for key in ("image_subject", "on_screen_text"):
+            if key in sc and not isinstance(sc[key], str):
+                raise ValueError(f"Cảnh {i}: '{key}' cần là chuỗi.")
+        if HANGUL.search(sc.get("on_screen_text", "")):
+            raise ValueError(f"Cảnh {i}: 'on_screen_text' có Hangul, chưa hỗ trợ hiển thị tiếng Hàn.")
+        if "elements" in sc:
+            els = sc["elements"]
+            if not isinstance(els, list) or not 1 <= len(els) <= 3 or any(
+                not isinstance(e, dict) or e.keys() != {"cue", "object"}
+                or any(not isinstance(v, str) or not v.strip() for v in e.values()) for e in els
+            ):
+                raise ValueError(f"Cảnh {i}: 'elements' cần 1–3 vật thể có chuỗi 'cue' và 'object'.")
+            if any(HANGUL.search(e["cue"]) for e in els):
+                raise ValueError(f"Cảnh {i}: 'cue' có Hangul, chưa hỗ trợ tiếng Hàn.")
+    return script
+
+
 def only_soft(errors):
     """Chỉ còn lỗi cue sát nhau (lỗi mềm) — kịch bản vẫn dùng được."""
-    return bool(errors) and all("cách nhau" in e for e in errors)
+    return bool(errors) and all(
+        re.search(r" cách nhau \d+ từ, cần ≥\d+ — bớt vật thể hoặc chọn cue xa nhau hơn$", e)
+        for e in errors
+    )
 
 
 class ScriptWriter:
@@ -184,6 +231,53 @@ class ScriptWriter:
             script["topic"] = topic
             return script
         raise RuntimeError(f"LLM không tạo được kịch bản hợp lệ: {last_err}")
+
+    def fill(self, script):
+        """Bổ sung từng cảnh thiếu trường, giữ nguyên mọi giá trị đã nhập."""
+        for i, sc in enumerate(script["scenes"], 1):
+            missing = [key for key in OPTIONAL_FIELDS if key not in sc]
+            if not missing:
+                continue
+            prompt = (
+                f"Điền các khóa còn thiếu của cảnh whiteboard: {', '.join(missing)}. "
+                "Chỉ trả một object JSON với các khóa này. "
+                "image_subject mô tả hình đơn giản bằng tiếng Anh. "
+                "elements gồm 1–3 vật thể với object lấy từ image_subject, cue lấy nguyên văn từ narration, "
+                f"theo thứ tự nói và cách nhau ít nhất {CUE_GAP} từ. "
+                "on_screen_text tối đa 5 từ và 32 ký tự, dùng chuỗi rỗng nếu không cần chữ.\n"
+                + json.dumps(sc, ensure_ascii=False)
+            )
+            messages = [{"role": "user", "content": prompt}]
+            for attempt in range(1, 4):
+                raw = self.ask(messages)
+                try:
+                    answer = extract_json(raw)
+                except ValueError as e:
+                    errors = [f"Qwen trả JSON lỗi: {e}"]
+                else:
+                    if "narration" in answer and answer["narration"] != sc["narration"]:
+                        raise ValueError(f"Cảnh {i}: Qwen đã đổi lời gốc.")
+                    if any(key not in answer for key in missing):
+                        errors = ["Qwen chưa điền đủ khóa thiếu."]
+                    else:
+                        additions = {key: answer[key] for key in missing}
+                        candidate = {"title": script["title"], "scenes": [{**sc, **additions}]}
+                        try:
+                            parse_import(json.dumps(candidate, ensure_ascii=False))
+                        except ValueError as e:
+                            errors = [str(e).removeprefix("Cảnh 1: ")]
+                        else:
+                            errors = [e.removeprefix("cảnh 1: ") for e in validate(candidate, imported=True)]
+                            if not errors or (attempt == 3 and only_soft(errors)):
+                                sc.update(additions)
+                                break
+                messages += [
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": "Sửa các lỗi sau rồi trả lại JSON:\n- " + "\n- ".join(errors)},
+                ]
+            else:
+                raise ValueError(f"Cảnh {i}: " + "\n".join(errors))
+        return script
 
     def close(self):
         """Trả bộ nhớ GPU của MLX. Lưu ý: tiến trình vẫn giữ ~10GB tới khi đối tượng bị xoá hẳn —
