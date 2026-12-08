@@ -2,7 +2,7 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Plan đã duyệt (2026-12-08), Claude triển khai.
+- Bước hiện tại · Claude đã triển khai (2026-12-08), chờ lượt Codex review.
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
 - SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
 - Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
@@ -57,6 +57,15 @@ Thí điểm điều phối đạt khi JSON của lượt review chứa đúng S
 - Codex · 43,2 giây; 127.660 token đầu vào (gồm 91.008 cache), 1.445 token đầu ra.
 - Lỗi hạ tầng · sandbox chỉ đọc chặn pytest tạo thư mục tạm, yêu cầu chạy ngoài sandbox bị từ chối (2 lần `approval request failed`). Codex chưa tự xác minh số ca pytest; cần xử lý trước lượt review để NT-2 có kết quả Codex tự chạy.
 - Can thiệp người dùng · 1 (giao chạy thí điểm) + 1 lượt duyệt plan.
+
+### Lượt triển khai Claude · 2026-12-08
+
+- Plan đã duyệt `6188c4bc00456ae17353de8516a2776c87896df6`, bắt đầu từ `67798d27de7e860f09d1b530d1617e4c84909f56`. SHA bàn giao ghi trong báo cáo bàn giao (commit chứa dòng này).
+- `ui.py` · `status()` đổi nhãn `missing` → **Chưa dựng**, `ok` → **Đã dựng**; giữ **cũ, cần dựng lại**, cột Ảnh và `scene_state()`.
+- `tests/test_scene_state.py` · thêm `test_bang_trang_thai_ghi_chu`: job giả 3 cảnh (thiếu / ảnh mới hơn video / đã dựng), `monkeypatch` `ui.JOBS`, so nguyên văn 3 hàng.
+- Claude tự kiểm (NT-1, NT-2) · `PYTHONDONTWRITEBYTECODE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` trong worktree: 51 đạt, 0 hỏng, 0 bỏ qua (50 ca cũ + 1 ca mới). Bỏ thay đổi `ui.py` thì ca mới hỏng (1 hỏng, 10 đạt trong file) → test bắt đúng thay đổi.
+- Không chụp ảnh Gradio cổng 7861 (bằng chứng phụ, plan không bắt buộc).
+- Thời gian triển khai Claude · ~4 phút từ lúc duyệt tới commit. Token phiên Claude không có số liệu.
 
 ## 5. Lỗi review
 

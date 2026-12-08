@@ -83,3 +83,25 @@ def test_o_bang_vat_the_qua_lai():
     els = [{"cue": "cốc nước", "object": "glass of water"}, {"cue": "đồng hồ", "object": ""}]
     assert ui.format_elements(els) == "cốc nước = glass of water; đồng hồ"
     assert ui.parse_elements(" cốc nước=glass of water ;đồng hồ; ") == els
+
+
+def test_bang_trang_thai_ghi_chu(tmp_path, monkeypatch):
+    """Cột Video cảnh ghi chữ; cột Ảnh giữ ký hiệu."""
+    sc = {"narration": "Uống một cốc nước.", "image_subject": "a glass", "cue": "cốc nước"}
+    job = tmp_path / "j"
+    job.mkdir()
+    (job / "script.json").write_text(json.dumps({"title": "t", "scenes": [sc] * 3}, ensure_ascii=False))
+    for i in (2, 3):  # cảnh 1 thiếu ảnh và video
+        d = job / f"scene_{i:02d}"
+        d.mkdir()
+        (d / "image.png").write_bytes(b"x")
+        (d / "scene.json").write_text(json.dumps({"narration": sc["narration"], "cues": [sc["cue"]]}))
+        (d / "scene.mp4").write_bytes(b"x")
+        os.utime(d / "scene.mp4", (2e9, 2e9))
+    os.utime(job / "scene_02" / "image.png", (3e9, 3e9))  # ảnh mới hơn video
+    monkeypatch.setattr(ui, "JOBS", tmp_path)
+    assert ui.status("j").splitlines()[2:] == [
+        "| 1 | – | Chưa dựng |",
+        "| 2 | ✓ | cũ, cần dựng lại |",
+        "| 3 | ✓ | Đã dựng |",
+    ]
