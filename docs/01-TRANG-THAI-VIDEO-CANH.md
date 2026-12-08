@@ -2,7 +2,7 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Codex đã lập plan (2026-12-08), chờ người dùng duyệt SHA commit kế hoạch.
+- Bước hiện tại · Plan đã duyệt (2026-12-08), Claude triển khai.
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
 - SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
 - Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
@@ -45,7 +45,7 @@ Pytest cần quyền tạo tệp tạm ngoài snapshot cho cơ chế thu đầu 
 
 ## 3. Duyệt plan
 
-Chưa duyệt. Người dùng ghi lời duyệt kèm SHA commit kế hoạch đủ 40 ký tự.
+- 2026-12-08 · Người dùng: "Duyệt plan" · SHA `6188c4bc00456ae17353de8516a2776c87896df6`.
 
 ## 4. Các lượt
 
@@ -56,7 +56,7 @@ Thí điểm điều phối đạt khi JSON của lượt review chứa đúng S
 - SHA gốc `ba299e2e606a3de65175301427bda24b7532af1d` → SHA brief `3b175650eef57f1a9a7f554b37df596a1b734e76`.
 - Codex · 43,2 giây; 127.660 token đầu vào (gồm 91.008 cache), 1.445 token đầu ra.
 - Lỗi hạ tầng · sandbox chỉ đọc chặn pytest tạo thư mục tạm, yêu cầu chạy ngoài sandbox bị từ chối (2 lần `approval request failed`). Codex chưa tự xác minh số ca pytest; cần xử lý trước lượt review để NT-2 có kết quả Codex tự chạy.
-- Can thiệp người dùng · 1 (giao chạy thí điểm). Lượt duyệt plan đang chờ.
+- Can thiệp người dùng · 1 (giao chạy thí điểm) + 1 lượt duyệt plan.
 
 ## 5. Lỗi review
 
