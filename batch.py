@@ -1,6 +1,6 @@
 """Làm nhiều video liên tiếp (vd. chạy qua đêm): mỗi dòng của file là 1 chủ đề, dòng trống / bắt đầu bằng # bỏ qua.
 
-Chủ đề lỗi → ghi log rồi làm tiếp chủ đề sau. Chủ đề đã có final.mp4 → bỏ qua, nên chạy lại cùng file
+Chủ đề lỗi → ghi log rồi làm tiếp chủ đề sau. Chủ đề có final hợp lệ → bỏ qua, nên chạy lại cùng file
 sẽ làm tiếp phần còn dở (muốn làm lại 1 video thì xoá final.mp4 của nó).
 
 Chạy: python batch.py topics.txt [--seeds 2] [--voice "Ngọc Huyền"] [--music nhac.mp3]
@@ -12,7 +12,7 @@ import traceback
 from pathlib import Path
 
 import make_video as mv
-from pipeline import image_gen
+from pipeline import image_gen, validity
 
 LOG = mv.ROOT / "jobs" / "batch.log"
 
@@ -28,9 +28,9 @@ def log(msg):
 def run(topics, **opts):
     done, skipped, failed = [], [], []
     for k, topic in enumerate(topics, 1):
-        job = mv.ROOT / "jobs" / mv.slugify(topic)
-        if (job / "final.mp4").exists():
-            log(f"[{k}/{len(topics)}] bỏ qua (đã có video): {topic}")
+        job = Path(opts["job"]) if opts.get("job") else mv.ROOT / "jobs" / mv.slugify(topic)
+        if validity.final_valid(job, opts.get("music"), opts.get("voice", "Ngọc Huyền"), opts.get("style", "color")):
+            log(f"[{k}/{len(topics)}] bỏ qua (final hợp lệ): {topic}")
             skipped.append(topic)
             continue
         log(f"[{k}/{len(topics)}] bắt đầu: {topic}")

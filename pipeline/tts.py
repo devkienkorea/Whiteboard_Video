@@ -14,6 +14,7 @@ import re
 import subprocess
 import tempfile
 import wave
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -153,10 +154,17 @@ def _change_speed(audio, speed, sr):
         return _read_wav(dst, sr)
 
 
-def _synth_piper(sentences, voice_name, speed):
-    from piper import PiperVoice, SynthesisConfig
+@lru_cache(maxsize=1)
+def _load_piper(voice_name):
+    from piper import PiperVoice
 
-    voice = PiperVoice.load(MODELS / f"{voice_name}.onnx")
+    return PiperVoice.load(MODELS / f"{voice_name}.onnx")
+
+
+def _synth_piper(sentences, voice_name, speed):
+    from piper import SynthesisConfig
+
+    voice = _load_piper(voice_name)
     cfg = SynthesisConfig(length_scale=1.0 / speed)
     out = []
     for s in sentences:
@@ -202,10 +210,20 @@ def _write_wav(path, audio, sr):
         wf.writeframes((np.clip(audio, -1, 1) * 32767).astype(np.int16).tobytes())
 
 
+def options(opts):
+    engine = opts.get("engine", "vieneu")
+    return {"engine": engine, "voice": opts.get("voice") or DEFAULT_VOICE[engine],
+            "speed": opts.get("speed", 1.0), "pause": opts.get("pause", 0.25)}
+
+
+def spoken_sentences(text):
+    return [normalize(s) for s in split_sentences(text)]
+
+
 def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
     """Đọc text → WAV. Trả về thời lượng (giây)."""
     voice = voice or DEFAULT_VOICE[engine]
-    sentences = [normalize(s) for s in split_sentences(text)]
+    sentences = spoken_sentences(text)
     synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
     clips, sr = synth(sentences, voice, speed)
     gap = np.zeros(int(pause * sr), np.float32)

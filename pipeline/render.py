@@ -287,78 +287,95 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
             karaoke.draw(frame, frames_done / fps)
         writer.stdin.write(frame.tobytes())
 
-    for kind, dur, data in steps:
-        t += dur
-        n = round(t * fps) - frames_done
-        if kind == "flush":
-            yk, xk = pix.get(("ink", data), (np.empty(0, int), np.empty(0, int)))
-            canvas[yk, xk] = target[yk, xk]
-            continue
-        last_idx = 0
-        color_ptr = 0
-        last_x = data[0] if kind == "write" else 0
-        for i in range(max(n, 1)):
-            p = (i + 1) / n if n > 0 else 1.0
-            if kind == "travel":
-                a, b = data
-                pen = a + (b - a) * ease(p)
-            elif kind == "draw":
-                e, pts, cum = data
-                L = p * cum[-1]
-                idx = int(np.searchsorted(cum, L, side="right")) - 1
-                idx = min(idx, len(pts) - 1)
-                if idx < len(pts) - 1 and cum[idx + 1] > cum[idx]:
-                    f = (L - cum[idx]) / (cum[idx + 1] - cum[idx])
-                    pen = pts[idx] + (pts[idx + 1] - pts[idx]) * f
-                else:
-                    pen = pts[idx]
-                seg = np.vstack([pts[last_idx:idx + 1], pen[None]])
-                last_idx = idx
-                # mở mực trong vùng cọ vừa quét, chỉ pixel mực của vật thể này
-                x0 = max(0, int(seg[:, 0].min()) - brush)
-                y0 = max(0, int(seg[:, 1].min()) - brush)
-                x1 = min(W, int(seg[:, 0].max()) + brush + 1)
-                y1 = min(H, int(seg[:, 1].max()) + brush + 1)
-                scratch = np.zeros((y1 - y0, x1 - x0), np.uint8)
-                cv2.polylines(scratch, [(seg - [x0, y0]).round().astype(np.int32)], False, 255, brush)
-                sel = (scratch > 0) & ink[y0:y1, x0:x1] & (labels[y0:y1, x0:x1] == e)
-                canvas[y0:y1, x0:x1][sel] = target[y0:y1, x0:x1][sel]
-            elif kind == "write":
-                x0, x1, y0, y1 = data
-                cx = int(x0 + (x1 - x0) * p) + 1
-                sel = text_px[y0:y1, last_x:cx]
-                canvas[y0:y1, last_x:cx][sel] = target[y0:y1, last_x:cx][sel]
-                last_x = cx
-                # ngòi bút nhấp nhô lên xuống như đang viết từng chữ
-                pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
-            elif kind == "color":
-                x, y, w, h = data["bbox"]
-                yk, xk = pix.get(("color", data["id"]), (np.empty(0, int), np.empty(0, int)))
-                row = y + h * p
-                new_ptr = int(np.searchsorted(yk, row, side="right"))
-                canvas[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]] = target[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]]
-                color_ptr = new_ptr
-                zigzags = max(2, h / 70)
-                pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
-            if n > 0:
-                wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
-                emit(pen + wobble)
-                frames_done += 1
+    pipe_broken = False
+    try:
+        for kind, dur, data in steps:
+            t += dur
+            n = round(t * fps) - frames_done
+            if kind == "flush":
+                yk, xk = pix.get(("ink", data), (np.empty(0, int), np.empty(0, int)))
+                canvas[yk, xk] = target[yk, xk]
+                continue
+            last_idx = 0
+            color_ptr = 0
+            last_x = data[0] if kind == "write" else 0
+            for i in range(max(n, 1)):
+                p = (i + 1) / n if n > 0 else 1.0
+                if kind == "travel":
+                    a, b = data
+                    pen = a + (b - a) * ease(p)
+                elif kind == "draw":
+                    e, pts, cum = data
+                    L = p * cum[-1]
+                    idx = int(np.searchsorted(cum, L, side="right")) - 1
+                    idx = min(idx, len(pts) - 1)
+                    if idx < len(pts) - 1 and cum[idx + 1] > cum[idx]:
+                        f = (L - cum[idx]) / (cum[idx + 1] - cum[idx])
+                        pen = pts[idx] + (pts[idx + 1] - pts[idx]) * f
+                    else:
+                        pen = pts[idx]
+                    seg = np.vstack([pts[last_idx:idx + 1], pen[None]])
+                    last_idx = idx
+                    # mở mực trong vùng cọ vừa quét, chỉ pixel mực của vật thể này
+                    x0 = max(0, int(seg[:, 0].min()) - brush)
+                    y0 = max(0, int(seg[:, 1].min()) - brush)
+                    x1 = min(W, int(seg[:, 0].max()) + brush + 1)
+                    y1 = min(H, int(seg[:, 1].max()) + brush + 1)
+                    scratch = np.zeros((y1 - y0, x1 - x0), np.uint8)
+                    cv2.polylines(scratch, [(seg - [x0, y0]).round().astype(np.int32)], False, 255, brush)
+                    sel = (scratch > 0) & ink[y0:y1, x0:x1] & (labels[y0:y1, x0:x1] == e)
+                    canvas[y0:y1, x0:x1][sel] = target[y0:y1, x0:x1][sel]
+                elif kind == "write":
+                    x0, x1, y0, y1 = data
+                    cx = int(x0 + (x1 - x0) * p) + 1
+                    sel = text_px[y0:y1, last_x:cx]
+                    canvas[y0:y1, last_x:cx][sel] = target[y0:y1, last_x:cx][sel]
+                    last_x = cx
+                    # ngòi bút nhấp nhô lên xuống như đang viết từng chữ
+                    pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
+                elif kind == "color":
+                    x, y, w, h = data["bbox"]
+                    yk, xk = pix.get(("color", data["id"]), (np.empty(0, int), np.empty(0, int)))
+                    row = y + h * p
+                    new_ptr = int(np.searchsorted(yk, row, side="right"))
+                    canvas[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]] = target[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]]
+                    color_ptr = new_ptr
+                    zigzags = max(2, h / 70)
+                    pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
+                if n > 0:
+                    wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
+                    emit(pen + wobble)
+                    frames_done += 1
 
-    # hiện nốt phần sót, giữ khung hình cuối
-    canvas[:] = target
-    hold_frames = round(hold * fps)
-    if duration:
-        hold_frames = max(hold_frames, round(duration * fps) - frames_done)
-    for _ in range(hold_frames):
-        frame = canvas
-        if karaoke:
-            frame = canvas.copy()
-            karaoke.draw(frame, frames_done / fps)
-        writer.stdin.write(frame.tobytes())
-        frames_done += 1
-    writer.stdin.close()
-    writer.wait()
+        # hiện nốt phần sót, giữ khung hình cuối
+        canvas[:] = target
+        hold_frames = round(hold * fps)
+        if duration:
+            hold_frames = max(hold_frames, round(duration * fps) - frames_done)
+        for _ in range(hold_frames):
+            frame = canvas
+            if karaoke:
+                frame = canvas.copy()
+                karaoke.draw(frame, frames_done / fps)
+            writer.stdin.write(frame.tobytes())
+            frames_done += 1
+    except BrokenPipeError:
+        # Lấy mã thoát thật khi ffmpeg đóng pipe trước khi nhận hết frame.
+        pipe_broken = True
+    except BaseException:
+        writer.terminate()
+        raise
+    finally:
+        try:
+            writer.stdin.close()
+        except BrokenPipeError:
+            pipe_broken = True
+        finally:
+            code = writer.wait()
+    if code:
+        raise subprocess.CalledProcessError(code, writer.args)
+    if pipe_broken:
+        raise RuntimeError("Encoder đóng đầu vào trước khi nhận hết khung hình")
     return frames_done / fps
 
 
