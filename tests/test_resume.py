@@ -246,7 +246,7 @@ def test_nt4_render_kiem_ma_thoat(tmp_path, monkeypatch):
     monkeypatch.setattr(render, "make_hand", lambda *args: (None, None))
     monkeypatch.setattr(render, "open_writer", lambda *args: Writer())
     # Timeline rỗng dùng một bước kết thúc không phát frame.
-    monkeypatch.setattr(render, "build_timeline", lambda *args: ([], ("flush", 0, 0)))
+    monkeypatch.setattr(render, "build_timeline", lambda *args, **kwargs: ([], ("flush", 0, 0)))
     with pytest.raises(subprocess.CalledProcessError) as error:
         _render(tmp_path, tmp_path / "test.mp4")
     assert error.value.returncode == 7

@@ -135,12 +135,39 @@ def _fill_script(script):
 
 def _gen_images(items, seeds, model, style):
     gen = image_gen.Generator(model)
-    for subject, d in items:
+    for subject, d, objects in items:
         print(f"  {Path(d).name}: {subject}", flush=True)
-        best, _ = image_gen.generate_best(gen, subject, Path(d) / "gen", style=style, seeds=seeds)
-        dst = Path(d) / "image.png"
-        if not (dst.exists() and filecmp.cmp(best, dst, shallow=False)):
-            shutil.copy(best, dst)
+        image_gen.generate_candidates(gen, subject, Path(d) / "gen", style, seeds, objects=objects)
+
+
+def _score_candidates(items):
+    import cv2
+    from pipeline import locate, scene, strokes
+
+    locator = locate.Locator()
+    for _, folder, objects, has_text in items:
+        d = Path(folder) / "gen"
+        scores = d / "scores.json"
+        data = validity.read_json(scores)
+        box = scene.BOX_WITH_TEXT if has_text else scene.BOX
+        for row in data["results"]:
+            path = d / row["path"]
+            sha = validity.digest(path)
+            if row.get("location_inputs") == [sha, objects, list(box)]:
+                continue
+            boxes = locator.find(path, objects)
+            found = [b for b in boxes if b]
+            row.update(boxes=boxes, coverage=0, location_inputs=[sha, objects, list(box)])
+            if found:
+                _, ink, labels, meta = strokes.extract(cv2.imread(str(path), cv2.IMREAD_UNCHANGED),
+                                                       box=box, regions=found)
+                counts = strokes.ink_counts(ink, labels)
+                row["coverage"] = sum(
+                    strokes.drawable_region(region, el, int(counts[el["id"]]) if el["id"] < len(counts) else 0,
+                                            meta["canvas"])
+                    for region, el in zip(found, meta["elements"]))
+            print(f"  {d.parent.name}, seed {row['seed']}: đủ nét {row['coverage']}/{len(objects)} vật thể", flush=True)
+        validity.write_json(scores, data)
 
 
 def _locate(items):
@@ -234,10 +261,33 @@ def import_script(raw, job=None, *, voice=None, tts_engine=None):
 
 
 def gen_images(job, scenes, seeds=2, model="flux2-klein-4b", style="color"):
-    """Sinh thêm `seeds` ảnh cho các cảnh (seed nối tiếp lần trước), ảnh điểm cao nhất → image.png."""
+    """Sinh thêm seed, ưu tiên đủ vật thể và lưu ảnh thắng cùng khung định vị."""
     script = load_script(job)
-    items = [(script["scenes"][i]["image_subject"], str(scene_dir(job, i))) for i in scenes]
-    isolated(_gen_images, items, seeds, model, style)
+    items = []
+    for i in scenes:
+        sc = script["scenes"][i]
+        objects = [e["object"] for e in elements(sc)]
+        items.append((sc["image_subject"], str(scene_dir(job, i)), objects if all(objects) else [],
+                      bool(sc.get("on_screen_text", "").strip())))
+    if not items:
+        return
+    isolated(_gen_images, [(subject, d, objects) for subject, d, objects, _ in items], seeds, model, style)
+    to_score = [item for item in items if item[2]]
+    if to_score:
+        isolated(_score_candidates, to_score)
+    for _, folder, objects, _ in items:
+        d = Path(folder)
+        data = validity.read_json(d / "gen" / "scores.json")
+        best, row = image_gen.select_best(d / "gen", data, coverage=bool(objects))
+        dst = d / "image.png"
+        if not (dst.exists() and filecmp.cmp(best, dst, shallow=False)):
+            with TemporaryDirectory(dir=d) as tmp:
+                staged = Path(tmp) / dst.name
+                shutil.copy(best, staged)
+                staged.replace(dst)
+        if objects:
+            validity.write_json(d / "regions.json", {"objects": objects, "boxes": row["boxes"],
+                                                     "image_sha256": validity.digest(best)})
 
 
 def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=None, tts_engine=None):

@@ -44,6 +44,8 @@ Yêu cầu:
 - Mỗi cảnh: "image_subject" bằng TIẾNG ANH, mô tả MỘT hình minh hoạ đơn giản vẽ được bằng bút dạ
   (tối đa 3 vật thể cụ thể, có thể là người hoặc đồ vật; KHÔNG có chữ, số, biểu đồ, giao diện, bản đồ).
   Ví dụ tốt: "a smiling woman drinking a glass of water next to an alarm clock".
+- Chọn vật thể cụ thể dễ vẽ, có hình dáng riêng và nhìn rõ: "desk" thay cho "office",
+  "light bulb" thay cho "difference". Người đang ngủ phải thấy rõ đầu và tư thế.
 - Mỗi cảnh: "elements" liệt kê ĐỦ MỌI vật thể được vẽ trong image_subject (1–3, kể cả người), không bỏ sót,
   không thêm thứ không vẽ được (nơi chốn, cảm xúc), theo thứ tự được nhắc trong narration. Mỗi vật thể:
   "cue" là cụm 1–4 từ COPY NGUYÊN VĂN từ narration của chính cảnh đó, nói tới vật thể này
@@ -235,7 +237,8 @@ class ScriptWriter:
                 f"Điền các khóa còn thiếu của cảnh whiteboard: {', '.join(missing)}. "
                 "Chỉ trả một object JSON với các khóa này. "
                 "image_subject mô tả hình đơn giản bằng tiếng Anh. "
-                "elements gồm 1–3 vật thể với object lấy từ image_subject, cue lấy nguyên văn từ narration, "
+                "elements gồm 1–3 vật thể cụ thể, nhìn rõ và vẽ được (desk thay cho office), "
+                "object lấy từ image_subject, cue lấy nguyên văn từ narration, "
                 f"theo thứ tự nói và cách nhau ít nhất {CUE_GAP} từ. "
                 "on_screen_text tối đa 5 từ và 32 ký tự, dùng chuỗi rỗng nếu không cần chữ.\n"
                 + json.dumps(sc, ensure_ascii=False)

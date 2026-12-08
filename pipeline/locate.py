@@ -13,7 +13,7 @@ import re
 from pipeline.script_llm import LLM_MODEL
 
 PROMPT = ("Locate each object in the image and output JSON list "
-          '[{{"label": ..., "bbox_2d": [x1, y1, x2, y2]}}] with coordinates in 0-1000. Objects: {objects}')
+          '[{{"label": ..., "bbox_2d": [x1, y1, x2, y2]}}] with coordinates in 0-1000. Omit objects that are absent or not recognizable. Objects: {objects}')
 
 
 def parse_boxes(text, objects):

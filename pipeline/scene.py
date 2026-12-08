@@ -84,6 +84,43 @@ def wav_duration(path):
         return frames / wav.getframerate()
 
 
+def cue_rows(sc, meta, words, ink, labels):
+    """Ghép vật thể gốc, token cue và nhóm nét mà renderer dùng."""
+    elements = meta["elements"]
+    counts = strokes.ink_counts(ink, labels) if elements else []
+    boxes = sc.get("regions")
+    objects = sc.get("objects", [])
+    merged = {int(child): parent for child, parent in meta.get("merged_elements", {}).items()}
+    rows, after, group = [], 0.0, 0
+    for i, cue in enumerate(sc.get("cues", [])):
+        obj = objects[i] if i < len(objects) else ""
+        box = boxes[i] if boxes is not None and i < len(boxes) else None
+        el = None
+        if (boxes is None or box) and group < len(elements):
+            el = elements[group]
+            group += 1
+        idx = align.find_cue_index(words, cue, after) if cue else None
+        t = words[idx]["start"] if idx is not None else None
+        if t is not None:
+            after = t
+        e = el["id"] if el else None
+        pixels = int(counts[e]) if e is not None and e < len(counts) else 0
+        warning = None
+        if e in merged:
+            warning = f"đã gộp nét liền vào nhóm {merged[e]}, cue này không có lượt vẽ riêng"
+        elif cue and (el is None or not strokes.drawable_region(box, el, pixels, meta["canvas"])):
+            warning = "thiếu nét (không có khung/đường vẽ hoặc vùng quá nhỏ)"
+        rows.append({"cue": cue, "object": obj, "token": idx, "seconds": t, "element": e,
+                     "ink_pixels": pixels, "warning": warning, "merged_into": merged.get(e)})
+    return rows
+
+
+def cue_starts(meta, rows, lead):
+    times = {row["element"]: max(0.0, row["seconds"] - lead)
+             for row in rows if row["seconds"] is not None and not row.get("merged_into")}
+    return [times.get(el["id"]) for el in meta["elements"]]
+
+
 def run(scene_path, lead=LEAD, *, timings=None):
     scene_path = Path(scene_path)
     job = scene_path.parent
@@ -113,13 +150,13 @@ def run(scene_path, lead=LEAD, *, timings=None):
     cues = sc.get("cues", [])
     found = [(c, r) for c, r in zip(cues, sc.get("regions") or []) if r]
     regions = [r for _, r in found] or None
-    if regions:  # vật thể không định vị được: bỏ cue, nét của nó theo khung gần nhất
-        cues = [c for c, _ in found]
     old = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    if (not old or old.get("image_sha256") != image_sha256
+    if (old.get("extraction_version") != strokes.EXTRACTION_VERSION
+            or old.get("image_sha256") != image_sha256
             or old.get("box", list(BOX)) != box or old.get("regions") != regions):
         color, ink, labels, meta = strokes.extract(cv2.imread(str(image), cv2.IMREAD_UNCHANGED), box=box,
                                                    regions=regions)
+        meta["extraction_version"] = strokes.EXTRACTION_VERSION
         meta["regions"] = regions
         meta["image_sha256"] = image_sha256
         cv2.imwrite(str(job / "color.png"), color)
@@ -130,7 +167,8 @@ def run(scene_path, lead=LEAD, *, timings=None):
     inputs = validity.scene_inputs(job, sc, voice, lead)
     if inputs["image_sha256"] != image_sha256:
         raise RuntimeError(f"{job.name}: ảnh đã đổi trong lúc tách nét")
-    n_elem = len(json.loads(meta_path.read_text())["elements"])
+    meta = json.loads(meta_path.read_text())
+    n_elem = len(meta["elements"])
     step("strokes_seconds", f"tách nét: {n_elem} vật thể")
 
     # 2. Căn theo chuỗi đọc rồi trả mốc về đúng chữ kịch bản.
@@ -141,17 +179,24 @@ def run(scene_path, lead=LEAD, *, timings=None):
     step("align_seconds", f"whisper: khớp {ratio:.0%} kịch bản")
 
     # 3. mốc bắt đầu vẽ từng vật thể
-    starts, after = [], 0.0
-    for i in range(n_elem):
-        cue = cues[i] if i < len(cues) else None
-        t = align.find_cue(words, cue, after) if cue else None
+    rows = cue_rows(sc, meta, words, cv2.imread(str(job / "ink.png"), cv2.IMREAD_GRAYSCALE),
+                    cv2.imread(str(job / "labels.png"), cv2.IMREAD_UNCHANGED))
+    starts = cue_starts(meta, rows, lead)
+    warnings = []
+    for row in rows:
+        cue, t = row["cue"], row["seconds"]
+        if row["warning"]:
+            msg = f"{job.name}: {row['object'] or cue} (cue '{cue}', {row['ink_pixels']} px mực): {row['warning']}"
+            warnings.append(msg)
+            print(f"  ! {msg}")
         if cue and t is None:
             print(f"  ! không tìm thấy cụm '{cue}' trong lời đọc → vẽ ngay sau vật trước")
-        if t is not None:
-            after = t
-            t = max(0.0, t - lead)
-        starts.append(t)
-        print(f"    vật thể {i + 1}: {cue or '-'} → {'%.2fs' % t if t is not None else 'nối tiếp'}")
+        if row["merged_into"]:
+            continue
+        print(f"    vật thể {row['object'] or '-'}: {cue or '-'} → "
+              f"{'%.2fs' % max(0.0, t - lead) if t is not None else 'nối tiếp'}")
+    if timings is not None and warnings:
+        timings["warnings"] = warnings
 
     step("cue_seconds", "đặt mốc vẽ")
 

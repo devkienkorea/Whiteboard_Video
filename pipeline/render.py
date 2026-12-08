@@ -1,4 +1,4 @@
-"""Bước 6: render video bàn tay vẽ nét rồi tô màu từ kết quả của strokes.py.
+"""Bước 6: render video hiện nét vẽ rồi tô màu từ kết quả của strokes.py.
 
 Chạy: python -m pipeline.render jobs/demo --out jobs/demo/scene.mp4 [--duration 10]
 """
@@ -17,6 +17,7 @@ from pipeline import subtitles
 PAPER_BGR = (236, 246, 250)  # giấy trắng ngà
 TEXT_FONT = ("/System/Library/Fonts/Supplemental/ChalkboardSE.ttc", 2)  # Chalkboard SE Bold: nét bút dạ, đủ dấu tiếng Việt
 TEXT_BGR = (40, 40, 40)
+SHOW_HAND = False  # Bật để hiện bàn tay cầm bút, kèm di chuyển và outro.
 
 
 def make_paper(W, H, seed=7):
@@ -171,68 +172,128 @@ def open_writer(path, W, H, fps, audio=None):
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 
 
-def build_timeline(meta, draw_speed, travel_speed, color_time, W, H, text_lines=()):
-    """Các bước (loại, thời lượng, dữ liệu) nhóm theo vật thể, thời lượng ở tốc độ tự nhiên (giây).
-    text_lines (từ text_layer) → thêm 1 nhóm viết chữ đứng trước các vật thể.
-    Trả về (groups, outro): outro là bước đưa tay ra khỏi khung."""
+def build_timeline(meta, draw_speed, travel_speed, color_time, W, H, text_lines=(), *, text_last=False):
+    """Lập nhóm bước vẽ và outro, đặt ngòi tại điểm đầu tiên trên giấy."""
     groups = []
     offscreen = np.array([W * 1.1, H * 1.05], np.float32)
-    pen = offscreen
+    pen = None
+
+    def travel(steps, start):
+        if SHOW_HAND and pen is not None:
+            dist = float(np.linalg.norm(start - pen))
+            steps.append(("travel", max(0.08, dist / travel_speed), (pen, start)))
+
+    elements = list(meta["elements"])
     if text_lines:
+        elements.insert(len(elements) if text_last else 0, None)
+    for el in elements:
         steps = []
-        for x0, x1, y0, y1, n in text_lines:
-            mid = y0 + (y1 - y0) * 0.55
-            start = np.array([x0, mid], np.float32)
-            steps.append(("travel", max(0.08, float(np.linalg.norm(start - pen)) / travel_speed), (pen, start)))
-            steps.append(("write", 0.07 * n, (x0, x1, y0, y1)))
-            pen = np.array([x1, mid], np.float32)
+        if el is None:
+            for x0, x1, y0, y1, n in text_lines:
+                mid = y0 + (y1 - y0) * 0.55
+                travel(steps, np.array([x0, mid], np.float32))
+                steps.append(("write", 0.07 * n, (x0, x1, y0, y1)))
+                pen = np.array([x1, mid], np.float32)
+        else:
+            for s in el["strokes"]:
+                pts = np.array(s, np.float32)
+                seg = np.sqrt((np.diff(pts, axis=0) ** 2).sum(1))
+                cum = np.concatenate([[0], np.cumsum(seg)])
+                travel(steps, pts[0])
+                steps.append(("draw", max(1 / 30, cum[-1] / draw_speed), (el["id"], pts, cum)))
+                pen = pts[-1]
+            steps.append(("flush", 0.0, el["id"]))
+            if el["has_color"]:
+                x, y, w, h = el["bbox"]
+                travel(steps, np.array([x + w / 2, y], np.float32))
+                area_factor = min(1.0, (w * h) / (W * H * 0.08))
+                steps.append(("color", color_time * (0.5 + area_factor), el))
+                pen = np.array([x + w / 2, y + h], np.float32)
         groups.append(steps)
-    for el in meta["elements"]:
-        steps = []
-        for s in el["strokes"]:
-            pts = np.array(s, np.float32)
-            seg = np.sqrt((np.diff(pts, axis=0) ** 2).sum(1))
-            cum = np.concatenate([[0], np.cumsum(seg)])
-            dist = float(np.linalg.norm(pts[0] - pen))
-            steps.append(("travel", max(0.08, dist / travel_speed), (pen, pts[0])))
-            steps.append(("draw", max(1 / 30, cum[-1] / draw_speed), (el["id"], pts, cum)))
-            pen = pts[-1]
-        steps.append(("flush", 0.0, el["id"]))
-        if el["has_color"]:
-            x, y, w, h = el["bbox"]
-            start = np.array([x + w / 2, y], np.float32)
-            steps.append(("travel", max(0.08, float(np.linalg.norm(start - pen)) / travel_speed), (pen, start)))
-            area_factor = min(1.0, (w * h) / (W * H * 0.08))
-            steps.append(("color", color_time * (0.5 + area_factor), el))
-            pen = np.array([x + w / 2, y + h], np.float32)
-        groups.append(steps)
-    return groups, ("travel", 0.5, (pen, offscreen))
+    outro = ("travel", 0.5, (pen if pen is not None else offscreen, offscreen)) if SHOW_HAND else None
+    return groups, outro
 
 
-def schedule(groups, starts, end=None, min_factor=0.15):
-    """Đặt mỗi vật thể bắt đầu đúng mốc starts[i] (giây, None = ngay sau vật trước).
-    Vẽ không kịp trước mốc kế tiếp thì tăng tốc (tối đa 1/min_factor lần), dư thời gian thì tay chờ."""
+def schedule(groups, starts, end=None, fps=30):
+    """Ưu tiên mốc chạm, nén bước vẽ/tô trong thời gian còn lại đến cue kế tiếp."""
     out, t = [], 0.0
-    for i, g in enumerate(groups):
-        natural = sum(d for _, d, _ in g)
-        # mốc là lúc mực chạm giấy → trừ thời gian tay di chuyển tới nét đầu
-        pre = g[0][1] if g and g[0][0] == "travel" else 0.0
-        s = max(t, starts[i] - pre if starts[i] is not None else t)
-        if s > t:
-            out.append(("wait", s - t, None))
-        nxt = next((starts[j] for j in range(i + 1, len(groups)) if starts[j] is not None), end)
-        f = 1.0
-        if nxt is not None and natural > nxt - s:
-            f = max(min_factor, (nxt - s) / natural)
-        out += [(k, d * f, data) for k, d, data in g]
-        t = s + natural * f
+    for i, group in enumerate(groups):
+        target = starts[i]
+        if target is not None:
+            pre = group[0][1] if group and group[0][0] == "travel" else 0.0
+            begin = max(t, target - pre)
+            if begin > t:
+                out.append(("wait", begin - t, None))
+            t = begin
+            if pre:
+                dur = max(0.0, target - t)
+                out.append(("travel", dur, group[0][2]))
+                t += dur
+                group = group[1:]
+        limit = next((s for s in starts[i + 1:] if s is not None), end)
+        natural = sum(d for _, d, _ in group)
+        budget = natural if limit is None else min(natural, max(0.0, limit - t))
+        first = next((j for j, step in enumerate(group) if step[0] == "draw"), None)
+        reserve = min(1 / fps, budget, group[first][1]) if target is not None and first is not None else 0.0
+        remaining = natural - reserve
+        factor = (budget - reserve) / remaining if remaining else 0.0
+        for j, (kind, dur, data) in enumerate(group):
+            minimum = reserve if j == first else 0.0
+            out.append((kind, minimum + (dur - minimum) * factor, data))
+        t += budget
     return out
+
+
+def drawing_steps(meta, text_lines, starts, duration, fps=30, draw_speed=1800, travel_speed=3000,
+                  color_time=0.6, hold=1.0):
+    """Cùng một lịch cho render và công cụ đo."""
+    first = next((s for s in starts or [] if s is not None), None)
+    text_last = bool(text_lines and first is not None and
+                     sum(0.07 * line[-1] + (0.08 if SHOW_HAND and i else 0) for i, line in enumerate(text_lines)) > first)
+    groups, outro = build_timeline(meta, draw_speed, travel_speed, color_time, *meta["canvas"],
+                                   text_lines, text_last=text_last)
+    end = duration - hold - (outro[1] if outro else 0) if duration else None
+    if starts is not None:
+        starts = list(starts)
+        if text_lines:
+            text_start = None
+            if text_last and not SHOW_HAND and end is not None:
+                # Chừa thời gian viết chữ sau vật cuối, giữ ít nhất một khung cho cue cuối.
+                last = max(s for s in starts if s is not None)
+                text_time = sum(d for _, d, _ in groups[-1])
+                text_start = max(last + 1 / fps, end - text_time)
+            starts.insert(len(starts) if text_last else 0, text_start)
+        steps = schedule(groups, starts, end=end, fps=fps)
+    else:
+        steps = [s for g in groups for s in g]
+        natural = sum(d for _, d, _ in steps)
+        if end is not None and natural:
+            factor = max(0.05, end / natural)
+            steps = [(k, d * factor, data) for k, d, data in steps]
+    if outro:
+        steps.append(outro)
+    return steps
+
+
+def initial_pen(steps):
+    """Vị trí ngòi trong khung đầu, kể cả khi đang chờ cue."""
+    for kind, _, data in steps:
+        if kind == "draw":
+            return data[1][0]
+        if kind == "write":
+            x0, _, y0, y1 = data
+            return np.array([x0, y0 + (y1 - y0) * 0.55], np.float32)
+        if kind == "travel":
+            return data[0]
+        if kind == "color":
+            x, y, w, _ = data["bbox"]
+            return np.array([x + w / 2, y], np.float32)
 
 
 def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, color_time=0.6, hold=1.0,
            starts=None, audio=None, words=None, text=None):
     """starts: mốc bắt đầu vẽ từng vật thể (theo thứ tự strokes.json); audio: file giọng đọc ghép vào;
-    words: mốc thời gian từng từ (align.py) → phụ đề karaoke; text: chữ on-screen viết tay đầu cảnh."""
+    words: mốc thời gian từng từ (align.py) → phụ đề karaoke; text: chữ on-screen viết tay."""
     job = Path(job)
     meta = json.loads((job / "strokes.json").read_text())
     W, H = meta["canvas"]
@@ -249,8 +310,6 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
         alpha, text_lines = text_layer(text, W, H)
         target = (target * (1 - alpha[..., None]) + np.array(TEXT_BGR, np.float32) * alpha[..., None]).astype(np.uint8)
         text_px = alpha > 0
-        if starts is not None:
-            starts = [0.0] + list(starts)  # viết chữ ngay đầu cảnh
     canvas = paper.copy()
 
     # toạ độ pixel của từng vật thể, chia riêng mực / màu
@@ -266,26 +325,21 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
         for e in range(1, len(bounds)):
             pix[(kind, e)] = (yk[bounds[e - 1]:bounds[e]], xk[bounds[e - 1]:bounds[e]])
 
-    groups, outro = build_timeline(meta, draw_speed, travel_speed, color_time, W, H, text_lines)
-    if starts is not None:
-        steps = schedule(groups, starts, end=duration - hold - outro[1] if duration else None)
-    else:
-        steps = [s for g in groups for s in g]
-        if duration:
-            factor = max(0.05, (duration - hold - outro[1]) / sum(d for _, d, _ in steps))
-            steps = [(k, d * factor, data) for k, d, data in steps]
-    steps.append(outro)
-    sprite, tip = make_hand(W / 1080)
+    steps = drawing_steps(meta, text_lines, starts, duration, fps, draw_speed, travel_speed, color_time, hold)
+    if SHOW_HAND:
+        sprite, tip = make_hand(W / 1080)
     karaoke = subtitles.Karaoke(words, W, H) if words else None
 
     writer = open_writer(out, W, H, fps, audio)
     t = 0.0
     frames_done = 0
-    pen = np.array([W * 1.1, H * 1.05], np.float32)
+    pen = initial_pen(steps) if SHOW_HAND else None
 
     def emit(pos):
         frame = canvas.copy()
-        overlay_hand(frame, sprite, tip, pos)
+        if SHOW_HAND and pos is not None:
+            wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
+            overlay_hand(frame, sprite, tip, pos + wobble)
         if karaoke:
             karaoke.draw(frame, frames_done / fps)
         writer.stdin.write(frame.tobytes())
@@ -335,7 +389,8 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
                     canvas[y0:y1, last_x:cx][sel] = target[y0:y1, last_x:cx][sel]
                     last_x = cx
                     # ngòi bút nhấp nhô lên xuống như đang viết từng chữ
-                    pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
+                    if SHOW_HAND:
+                        pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
                 elif kind == "color":
                     x, y, w, h = data["bbox"]
                     yk, xk = pix.get(("color", data["id"]), (np.empty(0, int), np.empty(0, int)))
@@ -343,11 +398,11 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
                     new_ptr = int(np.searchsorted(yk, row, side="right"))
                     canvas[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]] = target[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]]
                     color_ptr = new_ptr
-                    zigzags = max(2, h / 70)
-                    pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
+                    if SHOW_HAND:
+                        zigzags = max(2, h / 70)
+                        pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
                 if n > 0:
-                    wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
-                    emit(pen + wobble)
+                    emit(pen)
                     frames_done += 1
 
         # hiện nốt phần sót, giữ khung hình cuối

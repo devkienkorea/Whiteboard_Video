@@ -18,6 +18,9 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
+EXTRACTION_VERSION = 3
+MIN_COLOR_PART_AREA = 100
+
 # (dy, dx) — 4 hướng trước để khi dò nét ưu tiên đi thẳng, không cắt chéo
 NEIGHBORS = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
 
@@ -213,6 +216,104 @@ def snap_to_parts(owner, mask, share=0.6):
     return np.where(mask, np.where(ok[comp], best[comp], owner), 0).astype(np.int32)
 
 
+def overlap_parts(rects, color_px):
+    """Mảng màu liền và phiếu từ phần chỉ nằm trong đúng một khung chồng."""
+    exclusive = np.zeros(color_px.shape, np.int32)
+    coverage = np.zeros(color_px.shape, np.uint8)
+    overlapping = set()
+    h, w = color_px.shape
+    for e, (x0, y0, x1, y1) in enumerate(rects, 1):
+        if any(min(x1, a1) > max(x0, a0) and min(y1, b1) > max(y0, b0)
+               for j, (a0, b0, a1, b1) in enumerate(rects, 1) if e != j):
+            overlapping.add(e)
+        x0, y0 = max(0, int(np.ceil(x0))), max(0, int(np.ceil(y0)))
+        x1, y1 = min(w, int(x1) + 1), min(h, int(y1) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        coverage[y0:y1, x0:x1] += 1
+        exclusive[y0:y1, x0:x1] = e
+    exclusive[coverage != 1] = 0
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(color_px.astype(np.uint8), connectivity=8)
+    k = len(rects) + 1
+    votes = np.bincount((parts * k + exclusive)[color_px], minlength=n * k).reshape(n, k)
+    votes[:, 0] = 0
+    anchors = votes.argmax(axis=1)
+    support = votes.max(axis=1)
+    # Bỏ đốm và phiếu sát mép quá nhỏ. Nếu hai khung cùng có phần riêng đáng kể thì giữ cách gán cũ.
+    reliable = (stats[:, cv2.CC_STAT_AREA] >= MIN_COLOR_PART_AREA) & (support >= 0.05 * stats[:, cv2.CC_STAT_AREA])
+    reliable &= support >= 0.8 * votes.sum(axis=1)
+    anchors[~reliable | ~np.isin(anchors, list(overlapping))] = 0
+    anchors[0] = 0
+    return parts, anchors
+
+
+def overlap_ink_owner(rects, ink, fill, brush, *, include_edges=False):
+    """Chủ của nét theo màu kề vùng chồng, ưu tiên nhóm vẽ trước."""
+    h, w = ink.shape
+    yy, xx = np.ogrid[:h, :w]
+    coverage = np.zeros(ink.shape, np.int32)
+    frame = np.zeros(ink.shape, np.uint16)
+    for e, (x0, y0, x1, y1) in enumerate(rects, 1):
+        inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
+        coverage += inside
+        frame[inside] = e
+    overlap = ink & (coverage > 1)
+    first = np.zeros(ink.shape, np.uint16)
+    multiple = np.zeros(ink.shape, bool)
+    if overlap.any():
+        x, y, w, h = cv2.boundingRect(overlap.astype(np.uint8))
+        margin = 3 * brush
+        roi = np.s_[max(0, y - margin):y + h + margin, max(0, x - margin):x + w + margin]
+        # Lan qua bề dày mực từ biên mảng màu, dừng ở khe giấy trắng.
+        kernel = np.ones((3, 3), np.uint8)
+        ink_roi = ink[roi].astype(np.uint8)
+        local_first = first[roi]
+        for e in np.unique(fill[fill > 0]):
+            color = remove_specks(fill == e, MIN_COLOR_PART_AREA)
+            near = cv2.dilate(color[roi].astype(np.uint8), kernel) & ink_roi
+            for _ in range(brush - 1):
+                near = cv2.dilate(near, kernel) & ink_roi
+            hit = overlap[roi] & (near > 0)
+            multiple[roi] |= hit & (local_first > 0)
+            local_first[hit & (local_first == 0)] = e
+            if include_edges:
+                # Nét skeleton có thể vắt qua mép chồng. Nối sang phần riêng
+                # ngay kề mép dọc theo mực, trong khung riêng của chủ đó.
+                edge = (coverage[roi] == 1) & (frame[roi] == e)
+                band = hit.astype(np.uint8)
+                allowed = (hit | (edge & (ink_roi > 0))).astype(np.uint8)
+                for _ in range(2 * brush):
+                    band = cv2.dilate(band, kernel) & allowed
+                # Giữ liền đoạn viền còn kề màu sau khi đã qua mép.
+                _, connected = cv2.connectedComponents(band | (edge & (near > 0)).astype(np.uint8))
+                reaches = np.unique(connected[band > 0])
+                local_first[edge & np.isin(connected, reaches)] = e
+    return first, multiple
+
+
+def keep_attached_ink(owner, ink, rects):
+    """Trả mực nối ra khung lớn đã vẽ trước về vật lớn khi khung nhỏ chủ yếu nằm bên trong."""
+    _, components = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    merged_candidates = {}
+    for child, (x0, y0, x1, y1) in enumerate(rects, 1):
+        area = (x1 - x0) * (y1 - y0)
+        if area <= 0:
+            continue
+        for parent, (a0, b0, a1, b1) in enumerate(rects[:child - 1], 1):
+            parent_area = (a1 - a0) * (b1 - b0)
+            overlap = max(0, min(x1, a1) - max(x0, a0)) * max(0, min(y1, b1) - max(y0, b0))
+            # Chỉ xét vật nhỏ: hai khung lớn có thể là hai vật riêng chạm nhau.
+            if overlap <= area / 2 or parent_area < 4 * area:
+                continue
+            reaches_parent = np.unique(components[ink & (owner == parent)])
+            attached = ink & (owner == child) & np.isin(components, reaches_parent)
+            if attached.any():
+                owner[attached] = parent
+                merged_candidates[child] = parent
+                break
+    return merged_candidates
+
+
 def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_px=12, min_area=12, regions=None):
     """regions: khung [x0, y0, x1, y1] (tỉ lệ 0–1 theo ảnh gốc) của từng vật thể, theo thứ tự vẽ →
     mỗi khung thành 1 vật thể. Không có thì gom nét gần nhau, vẽ từ trên xuống, trái sang."""
@@ -235,18 +336,71 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
     # đã nằm trong nét chính, cọ quét qua rồi; còn sót thì render hiện nốt khi xong vật thể
     paths = [p for p in trace_skeleton(skel) if len(p) >= max(3, brush * 0.75)]
 
+    merged = {}
     if regions:
         ih, iw = img.shape[:2]
         rects = [(*to_canvas(x0 * iw, y0 * ih), *to_canvas(x1 * iw, y1 * ih)) for x0, y0, x1, y1 in regions]
         owner = region_owner(rects, W, H)
-        # mỗi nét theo khung chứa phần lớn điểm của nó; mực quanh nét mang nhãn của nét → khớp đường bút khi render
-        path_elem, by_stroke = [], np.zeros((H, W), np.int32)
+        attached = keep_attached_ink(owner, ink_soft, rects)
+        color_px = nonwhite & ~ink_soft
+        parts, anchors = overlap_parts(rects, color_px)
+        base_color = snap_to_parts(owner, color_px)
+        anchored = anchors[parts]
+        # Chỉ can thiệp khi mảng có phần được gán sang khung khác.
+        conflicts = (anchored > 0) & (base_color > 0) & (base_color != anchored)
+        # Khung thiếu mảng màu riêng và cắt qua mảng của vật khác: không đủ căn cứ
+        # để chia nét viền của cả cụm. Gộp cặp về vật được vẽ trước.
+        groups = np.arange(len(rects) + 1)
+
+        def merge(a, b):
+            first, second = sorted((groups[a], groups[b]))
+            groups[groups == second] = first
+
+        supported = set(anchors) - {0}
+        for a, b in np.unique(np.column_stack((anchored[conflicts], base_color[conflicts])), axis=0):
+            if b not in supported and np.count_nonzero(conflicts & (anchored == a) & (base_color == b)) >= 100:
+                merge(a, b)
+
+        changed_parts = np.unique(parts[conflicts])
+        nearby = cv2.dilate(np.where(np.isin(parts, changed_parts), anchored, 0).astype(np.uint16),
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (brush * 2 + 1,) * 2))
+        path_elem = []
         for p in paths:
             ys_, xs_ = np.array(p).T
-            e = int(np.bincount(owner[ys_, xs_]).argmax())
-            path_elem.append(e)
-            cv2.polylines(by_stroke, [np.stack([xs_, ys_], 1).astype(np.int32)], False, e, thickness=brush)
-        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, owner), 0) + snap_to_parts(owner, nonwhite & ~ink_soft)
+            votes = np.bincount(owner[ys_, xs_])
+            # Nét kề mảng bị cắt đi cùng mảng nếu mảng áp đảo dọc theo nét.
+            adjacent = nearby[ys_, xs_]
+            hits = np.bincount(adjacent[adjacent > 0])
+            if hits.size and hits.max() >= len(p) / 2:
+                votes = hits
+            path_elem.append(int(votes.argmax()))
+
+        for child, parent in attached.items():
+            if child not in path_elem:
+                merge(child, parent)
+        merged = {e: int(g) for e, g in enumerate(groups) if e != g}
+        path_elem = groups[path_elem].tolist()
+        by_stroke = np.zeros((H, W), np.int32)
+        for p, e in zip(paths, path_elem):
+            cv2.polylines(by_stroke, [np.array(p, np.int32)[:, ::-1].copy()], False, e, thickness=brush)
+        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, groups[owner]), 0)
+        fill = np.where(anchored > 0, anchored, base_color)
+        fill = groups[fill]
+        adjacent, _ = overlap_ink_owner(rects, ink_soft, fill, brush, include_edges=True)
+        labels[adjacent > 0] = adjacent[adjacent > 0]
+        labels += fill
+        # Chia đường cọ tại chỗ đổi chủ, giữ các đoạn còn lại của nét skeleton.
+        split_paths, split_elems = [], []
+        for p, e in zip(paths, path_elem):
+            ys_, xs_ = np.array(p).T
+            owners = adjacent[ys_, xs_].copy()
+            owners[owners == 0] = e
+            cuts = np.flatnonzero(owners[1:] != owners[:-1]) + 1
+            for start, end in zip([0, *cuts], [*cuts, len(p)]):
+                if end - start >= 2:
+                    split_paths.append(p[start:end])
+                    split_elems.append(int(owners[start]))
+        paths, path_elem = split_paths, split_elems
         n_total = len(rects)
     else:
         labels, n_total = group_by_distance(ink_hard, ink_soft, nonwhite, group_px)
@@ -294,7 +448,23 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
         })
 
     meta = {"canvas": [W, H], "box": list(box), "brush": brush, "elements": elements}
+    if merged:
+        meta["merged_elements"] = merged
     return color, (ink_soft * 255).astype(np.uint8), labels.astype(np.uint16), meta
+
+
+def drawable_region(region, element, ink_pixels, canvas):
+    """Bỏ khung đốm dưới 0,5% ảnh hoặc nhóm có quá ít mực để thấy khi vẽ."""
+    if region is not None:
+        x0, y0, x1, y1 = region
+        if (x1 - x0) * (y1 - y0) < 0.005:
+            return False
+    W, H = canvas
+    return bool(element and element["strokes"] and ink_pixels >= 100 * W * H / (1080 * 1920))
+
+
+def ink_counts(ink, labels):
+    return np.bincount(labels[ink > 0].astype(np.int32))
 
 
 def draw_preview(color, meta):
