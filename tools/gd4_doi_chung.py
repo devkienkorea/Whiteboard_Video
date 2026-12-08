@@ -16,6 +16,12 @@ def raw_vieneu(text, out):
     tts._join_clips(out, clips, rate, 0.25)
 
 
+def build_voices(items, mode):
+    # Tiến trình spawn nạp lại module, nên đặt cách đọc cả khi kiểm dấu WAV trong worker.
+    tts.OMNIVOICE_MIXED_MODE = mode
+    return scene.build_voices(items)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voice", required=True, type=Path, help="WAV mẫu kèm transcript cùng tên")
@@ -28,7 +34,7 @@ def main():
     modes = [("nguyen-vi", "omnivoice", "vi"), ("nguyen-auto", "omnivoice", "auto"),
              ("tach-omni", "omnivoice", "split"), ("tach-vieneu", "vieneu", "split")]
     for tag, engine, mode in modes:
-        os.environ["OMNIVOICE_MIXED_MODE"] = mode
+        tts.OMNIVOICE_MIXED_MODE = mode
         items = []
         for i, fixture in enumerate(scenes, 1):
             folder = args.job / f"ca-{i:02}-{tag}"
@@ -37,7 +43,7 @@ def main():
             if engine == "omnivoice":
                 sc["tts"]["voice"] = str(args.voice.resolve())
             items.append((folder, sc, validity.voice_inputs(sc)))
-        result = isolated(scene.build_voices, items)
+        result = isolated(build_voices, items, mode)
         errors = [f"{name}: {row['error']}" for name, row in result.items() if "error" in row]
         if errors:
             raise RuntimeError("\n".join(errors))

@@ -120,12 +120,6 @@ def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
               "objects": [e["object"] for e in els], "regions": regions(d, sc),
               "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color",
               "tts": scene_tts(saved, voice, tts_engine)}
-    if tts.HANGUL.search(sc["narration"] + sc.get("text", "")):
-        from pipeline.subtitles import KOREAN_FONT
-
-        path, index = KOREAN_FONT
-        font = Path(path)
-        render["hangul_font"] = [path, index, font.stat().st_mtime_ns if font.is_file() else None]
     if sc.get("subtitle_source") == "original":
         config["subtitle_source"] = "original"
     return config

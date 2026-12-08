@@ -8,13 +8,14 @@ import pytest
 from PIL import ImageFont
 
 import make_video as mv
+import ui
 from pipeline import align, render, scene, subtitles, tts, validity
 from test_omnivoice import omni  # fixture môi trường OmniVoice giả
 
 
 @pytest.mark.parametrize("engine", ["vieneu", "piper", "say", "omnivoice"])
 def test_tach_hangul_giu_ky_tu(engine, monkeypatch):
-    monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "split")
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "split")
     text = "  Seoul2026서울, 안녕! Tiếp KTX한.  "
     parts = tts.reading_segments(text, engine)
     assert "".join(s["text_goc"] for s in parts) == text
@@ -36,16 +37,60 @@ def test_nhap_fixture_giu_cue_va_chu(tmp_path, omni, monkeypatch):
             validity.load_script(job)["scenes"]] == json.loads(raw)["scenes"]
 
 
+def test_dau_video_va_trang_thai_canh_hangul(tmp_path, omni, monkeypatch):
+    _, ref = omni
+    monkeypatch.setenv("OMNIVOICE_KO_VOICE", str(ref))
+    monkeypatch.setattr(ui, "JOBS", tmp_path)
+    job = tmp_path / "job"
+    d = validity.scene_dir(job, 0)
+    d.mkdir(parents=True)
+    raw = {"narration": "Chào 서울!", "cue": "서울", "on_screen_text": "Ga 서울"}
+    validity.write_json(job / "script.json", {"scenes": [raw]})
+    (d / "image.png").write_bytes(b"anh")
+    config = validity.scene_config(d, raw)
+    assert (config["narration"], config["cues"], config["text"]) == ("Chào 서울!", ["서울"], "Ga 서울")
+    voice = validity.voice_inputs(config)
+    temp = d / "temp"
+    temp.write_bytes(b"giong")
+    validity.publish(temp, d / "voice.wav", "voice.json", voice, segment_frames=[[0, 1], [1, 2]])
+    wav = validity.valid(d / "voice.wav", "voice.json", voice)
+    inputs = validity.scene_inputs(d, config, wav)
+    assert inputs["render"]["hangul_font"][:2] == list(subtitles.KOREAN_FONT)
+    temp.write_bytes(b"video")
+    validity.publish(temp, d / "scene.mp4", "build.json", inputs)
+    assert validity.scene_mark(d, config)
+    assert "| 1 | ✓ | Đã dựng |" in ui.status(job.name)
+
+
+def test_giong_han_uu_tien_bien_moi_truong_roi_clone_va_mac_dinh(omni, monkeypatch):
+    _, ref = omni
+    default = ref.with_name("han.wav")
+    monkeypatch.setenv("OMNIVOICE_KO_VOICE", str(default))
+    assert tts.korean_voice("vieneu", str(ref)) == str(default)
+    monkeypatch.delenv("OMNIVOICE_KO_VOICE")
+    assert tts.korean_voice("vieneu", str(ref)) == str(ref)
+    sc = {"narration": "안녕!"}
+    with pytest.raises(ValueError, match=r"assets/voices/han\.wav.*assets/voices/han\.txt"):
+        validity.voice_inputs(sc)
+    default.write_bytes(b"mau Han")
+    with pytest.raises(ValueError, match=r"Cần transcript.*assets/voices/han\.txt"):
+        validity.voice_inputs(sc)
+    default.with_suffix(".txt").write_text("안녕!", encoding="utf-8")
+    assert validity.voice_inputs(sc)["korean"]["ref_text"] == "안녕!"
+
+
 def test_doi_cach_doc_chi_lech_dau_canh_tron(omni, monkeypatch):
     _, ref = omni
     opts = {"engine": "omnivoice", "voice": str(ref)}
     plain = {"narration": "Chào bạn.", "tts": opts}
     mixed = {"narration": "Chào 안녕!", "tts": opts}
-    monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "split")
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "split")
     plain_base, split = validity.voice_inputs(plain), validity.voice_inputs(mixed)
-    monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "vi")
-    whole_vi = validity.voice_inputs(mixed)
     monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "auto")
+    assert validity.voice_inputs(mixed) == split
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "vi")
+    whole_vi = validity.voice_inputs(mixed)
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "auto")
     auto = validity.voice_inputs(mixed)
     assert whole_vi != auto and split != whole_vi
     assert whole_vi["segments"][0]["language"] == "vi"
@@ -57,7 +102,7 @@ def test_doi_cach_doc_chi_lech_dau_canh_tron(omni, monkeypatch):
 def test_job_gom_worker_va_can_theo_mau(tmp_path, omni, monkeypatch):
     _, ref = omni
     monkeypatch.setenv("OMNIVOICE_KO_VOICE", str(ref))
-    monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "split")
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "split")
     calls = []
 
     def worker(request, _report):
@@ -112,7 +157,7 @@ def test_job_gom_worker_va_can_theo_mau(tmp_path, omni, monkeypatch):
 
 
 def test_nguyen_cau_noi_suy_hai_token_han(tmp_path, monkeypatch):
-    monkeypatch.setenv("OMNIVOICE_MIXED_MODE", "auto")
+    monkeypatch.setattr(tts, "OMNIVOICE_MIXED_MODE", "auto")
     audio = tmp_path / "voice.wav"
     tts._write_wav(audio, np.zeros(3000), 1000)
     monkeypatch.setattr(align, "transcribe", lambda *a, **k: [

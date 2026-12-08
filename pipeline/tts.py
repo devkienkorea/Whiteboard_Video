@@ -32,6 +32,7 @@ VIENEU_ONNX = ROOT / "models" / "vieneu" / "onnx_update"
 VIENEU_CODEC = ROOT / "models" / "moss-codec"
 OMNIVOICE = ROOT / "models" / "omnivoice"
 OMNIVOICE_MODEL = "k2-fsa/OmniVoice"
+OMNIVOICE_MIXED_MODE = "split"
 # Ghi các thiết lập thực gửi worker vào dấu WAV, theo mặc định OmniVoice 0.2.1.
 # num_step 16 thay 32: nhanh gấp 2 lần, người dùng nghe chất lượng tương đương (GĐ3, 2026-12-08).
 OMNIVOICE_GENERATION = {
@@ -255,8 +256,11 @@ def omnivoice_settings(voice):
             raise FileNotFoundError(f"Thiếu trọng số hoặc cấu hình OmniVoice: {path}")
         model_files[name] = [stat.st_size, stat.st_mtime_ns]
     ref = ROOT / voice if voice else None
-    if ref is None or ref.suffix.lower() not in AUDIO_EXT or not ref.is_file():
-        raise FileNotFoundError(f"Thiếu file giọng mẫu OmniVoice: {ref or 'chọn giọng mẫu hoặc truyền --voice'}")
+    if ref is None:
+        raise FileNotFoundError("Thiếu file giọng mẫu OmniVoice: chọn giọng mẫu hoặc truyền --voice")
+    if ref.suffix.lower() not in AUDIO_EXT or not ref.is_file():
+        raise FileNotFoundError(f"Thiếu file giọng mẫu OmniVoice: đặt mẫu tại {ref} và transcript tại "
+                                f"{ref.with_suffix('.txt')}")
     try:
         ref_text = ref.with_suffix(".txt").read_text(encoding="utf-8").strip()
     except (OSError, UnicodeError) as e:
@@ -281,7 +285,7 @@ def korean_voice(engine, voice):
     if engine == "omnivoice":
         return voice
     return os.environ.get("OMNIVOICE_KO_VOICE") or (
-        voice if voice and Path(voice).suffix.lower() in AUDIO_EXT else None
+        voice if voice and Path(voice).suffix.lower() in AUDIO_EXT else "assets/voices/han.wav"
     )
 
 
@@ -294,7 +298,7 @@ def reading_segments(text, engine):
         if not sentence.strip():
             continue
         has_korean = HANGUL.search(sentence)
-        mode = os.environ.get("OMNIVOICE_MIXED_MODE", "split") if engine == "omnivoice" and has_korean else "split"
+        mode = OMNIVOICE_MIXED_MODE if engine == "omnivoice" and has_korean else "split"
         if mode not in {"split", "vi", "auto"}:
             raise ValueError("OMNIVOICE_MIXED_MODE chỉ nhận split, vi hoặc auto")
         if mode != "split":

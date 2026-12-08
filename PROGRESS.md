@@ -85,7 +85,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 ## Việc tiếp theo
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
-- [ ] **GĐ4 · Việt + Anh + Hàn đang làm** (2026-12-08, `codex/gd4-tieng-han`): Codex đã triển khai tách đoạn/đọc nguyên câu, ghép mono và căn mốc Hàn ước lượng, font dự phòng trong phụ đề và chữ on-screen. 140 pytest đạt. Claude review, khôi phục cặp mẫu GĐ3, đo ASR và dựng fixture trên M1, lấy lựa chọn sau khi người dùng nghe đối chứng. Lệnh và tiêu chí ở `docs/07-GD4-TIENG-HAN.md`. Chờ Claude đồng bộ mục GĐ4 lên trang tiến độ.
+- [ ] **GĐ4 · Việt + Anh + Hàn đang làm** (2026-12-08, `codex/gd4-tieng-han`): Codex lượt 3 đã sửa R1–R2, 142 pytest đạt. Claude kiểm lại R1–R5, dựng tiếp fixture trên M1 (NT-4), chốt cách đọc sau khi người dùng nghe đối chứng (NT-5) và đồng bộ mục GĐ4 lên trang tiến độ. Chi tiết ở `docs/07-GD4-TIENG-HAN.md`.
 - [ ] **Kế hoạch tổng "video dùng được"** (2026-12-08, đã duyệt; GĐ0 xong ở hồ sơ 03): `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`. Chốt: không thương mại hoá → dùng được OmniVoice (CC-BY-NC); kịch bản tự dán, giữ nguyên lời; Việt + Anh + Hàn; OmniVoice local trước, Colab dự phòng. GĐ0, GĐ1 đã xong (hồ sơ 03, 04), GĐ2, GĐ3 đã xong (hồ sơ 05, 06). Tiếp: → GĐ4 tiếng Hàn → GĐ6 nghiệm thu; GĐ5 hình/vẽ song song. Mỗi GĐ thành hồ sơ `docs/NN` riêng.
 - [ ] Claude xử lý review sau push: **R2 · NÊN SỬA** — `tools/codex_handoff.py` cần kiểm tra bản ghi duyệt gắn với SHA và từ chối hồ sơ chờ duyệt. **R3 · GÓP Ý** — đồng bộ các dòng trạng thái cũ ở hồ sơ 01 và tiến độ (đã merge và push, snapshot hiện chạy `workspace-write`). Đang mở, chờ Claude sửa và Codex kiểm lại.
 - [ ] Với brief tin tức, thiết kế quy trình dựng riêng dùng footage và ảnh nguồn thật.
@@ -96,6 +96,7 @@ Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UC
 - [ ] Config YAML (plan giai đoạn 5) — chưa làm; cân nhắc có cần không vì đã có CLI + UI
 
 ## Vấn đề đã biết
+- GĐ4 ở chế độ tách đoạn: chữ số dính Hangul (ví dụ `2026서울`, `3개`) vẫn được đọc theo tiếng Việt vì đoạn Hàn chỉ nhận ký tự Hangul (R3).
 - Câu rất ngắn 1–2 từ: whisper nghe thừa ("Đi thôi." → "Đi thôi, đi thôi"; GĐ2 ca 14, 15, WAV dài 1,4–1,5 giây) nhưng người dùng nghe thấy đúng. `tools/gd2_asr.py` vẫn cảnh báo token thừa; nghe lại nếu gặp trên video.
 - Vật thể không có trong `elements` → nét của nó bị chia theo khung gần nhất (đã ép prompt liệt kê đủ). Vật thể ôm/chồng nhau (bộ xương ôm đồng hồ) chia chưa sắc.
 - Đầu cảnh tay bay từ ngoài khung vào mất ~0.4–0.7s nên nét đầu chạm giấy trễ lời chừng đó.
