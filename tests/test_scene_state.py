@@ -6,6 +6,19 @@ import pytest
 
 pytest.importorskip("gradio")
 import ui  # noqa: E402
+from pipeline import validity  # noqa: E402
+
+
+def stamp_scene(job, i):
+    d = validity.scene_dir(job, i)
+    sc = validity.scene_config(d, validity.load_script(job)["scenes"][i])
+    wav = d / "voice.tmp.wav"
+    wav.write_bytes(b"wav")
+    validity.publish(wav, d / "voice.wav", "voice.json", validity.voice_inputs(sc))
+    voice = validity.valid(d / "voice.wav", "voice.json", validity.voice_inputs(sc))
+    video = d / "scene.tmp.mp4"
+    video.write_bytes(b"mp4")
+    validity.publish(video, d / "scene.mp4", "build.json", validity.scene_inputs(d, sc, voice))
 
 
 @pytest.fixture
@@ -17,7 +30,7 @@ def job(tmp_path):
     (d / "image.png").write_bytes(b"x")
     (d / "scene.json").write_text(json.dumps({"narration": sc["narration"], "cues": [sc["cue"]], "text": "Nước"}))
     (d / "scene.mp4").write_bytes(b"x")
-    os.utime(d / "scene.mp4", (2e9, 2e9))  # video dựng sau ảnh và scene.json
+    stamp_scene(tmp_path, 0)
     return tmp_path
 
 
@@ -36,8 +49,11 @@ def test_thieu_video(job):
     assert ui.scene_state(job, 0) == "missing"
 
 
-def test_anh_moi_hon_video(job):
-    os.utime(job / "scene_01" / "image.png", (3e9, 3e9))
+def test_doi_anh_giu_mtime(job):
+    image = job / "scene_01" / "image.png"
+    before = image.stat()
+    image.write_bytes(b"y")
+    os.utime(image, ns=(before.st_atime_ns, before.st_mtime_ns))
     assert ui.scene_state(job, 0) == "stale"
 
 
@@ -57,11 +73,12 @@ def job2(tmp_path):
     d.mkdir()
     boxes = [[0.1, 0.1, 0.5, 0.9], None]
     (d / "image.png").write_bytes(b"x")
-    (d / "regions.json").write_text(json.dumps({"objects": ["glass", "clock"], "boxes": boxes}))
+    (d / "regions.json").write_text(json.dumps({"objects": ["glass", "clock"], "boxes": boxes,
+                                                "image_sha256": validity.digest(d / "image.png")}))
     (d / "scene.json").write_text(json.dumps({"narration": sc["narration"], "cues": ["cốc nước", "đồng hồ"],
                                               "regions": boxes}))
     (d / "scene.mp4").write_bytes(b"x")
-    os.utime(d / "scene.mp4", (2e9, 2e9))
+    stamp_scene(tmp_path, 0)
     return tmp_path
 
 
@@ -97,9 +114,7 @@ def test_bang_trang_thai_ghi_chu(tmp_path, monkeypatch):
         (d / "image.png").write_bytes(b"x")
         (d / "scene.json").write_text(json.dumps({"narration": sc["narration"], "cues": [sc["cue"]]}))
         (d / "scene.mp4").write_bytes(b"x")
-        for f, t in (("image.png", 1e9), ("scene.json", 1e9), ("scene.mp4", 2e9)):  # mtime cố định
-            os.utime(d / f, (t, t))
-    os.utime(job / "scene_02" / "image.png", (3e9, 3e9))  # ảnh mới hơn video
+    stamp_scene(job, 2)
     monkeypatch.setattr(ui, "JOBS", tmp_path)
     assert ui.status("j").splitlines()[2:] == [
         "| 1 | – | Chưa dựng |",

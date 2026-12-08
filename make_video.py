@@ -7,7 +7,7 @@
   4. Ghép các cảnh (chuyển cảnh trượt giấy 0.4s) + nhạc nền (tự giảm khi có lời) + chuẩn âm lượng -14 LUFS → jobs/<slug>/final.mp4
      + ảnh bìa tiêu đề + hình cảnh 1 (nếu chưa có)                            → jobs/<slug>/cover.jpg
 
-Bước nào đã có file thì bỏ qua (sửa script.json hoặc xoá image.png rồi chạy lại để làm lại phần đó).
+Kịch bản và ảnh đã có được giữ lại. WAV, video cảnh và final được tái sử dụng khi dấu còn khớp.
 Mỗi bước nặng (LLM, sinh ảnh, giọng + whisper) chạy trong 1 tiến trình con riêng: xong là thoát,
 macOS thu hồi hết bộ nhớ → các model không bao giờ nằm cùng lúc trong RAM (vừa 32GB).
 
@@ -26,8 +26,10 @@ import time
 import unicodedata
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from pipeline import cover, image_gen
+from pipeline import cover, image_gen, validity
+from pipeline.validity import (TRANSITION, TRANSITION_SECONDS, elements, load_script, regions, scene_dir)
 
 ROOT = Path(__file__).resolve().parent
 
@@ -36,10 +38,6 @@ def slugify(text):
     text = unicodedata.normalize("NFKD", text.replace("đ", "d").replace("Đ", "D"))
     text = "".join(c for c in text if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")[:50] or "video"
-
-
-TRANSITION = "slideleft"  # hiệu ứng xfade của ffmpeg giữa 2 cảnh (giấy trượt sang trang mới); None = cắt thẳng
-TRANSITION_SECONDS = 0.4
 
 
 def duration(path):
@@ -56,7 +54,7 @@ def concat(clips, out, transition=TRANSITION, d=TRANSITION_SECONDS):
         subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-f", "concat", "-safe", "0", "-i", str(lst),
                         "-c", "copy", "-movflags", "+faststart", str(out)], check=True)
         lst.unlink()
-        return
+        return "copy"
     durs = [duration(c) for c in clips]
     graph, prev, offset = [], "[0:v]", 0.0
     for i in range(1, len(clips)):
@@ -67,12 +65,36 @@ def concat(clips, out, transition=TRANSITION, d=TRANSITION_SECONDS):
     last = len(clips) - 1
     graph.append("".join(f"[a{i}]" for i in range(last)) + f"[{last}:a]concat=n={len(clips)}:v=0:a=1[a]")
     inputs = [x for c in clips for x in ("-i", str(c))]
-    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(graph),
-                    "-map", prev, "-map", "[a]", "-c:v", "h264_videotoolbox", "-b:v", "10M", "-pix_fmt", "yuv420p",
-                    "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)], check=True)
+    backend = "h264_videotoolbox"
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", *inputs, "-filter_complex", ";".join(graph),
+           "-map", prev, "-map", "[a]", "-c:v", backend, "-b:v", "10M", "-pix_fmt", "yuv420p",
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(out)]
+    try:
+        subprocess.run(cmd, check=True, stderr=subprocess.PIPE, text=True)
+    except subprocess.CalledProcessError as exc:
+        if not _videotoolbox_error(exc.stderr or ""):
+            if exc.stderr:
+                print(exc.stderr, flush=True)
+            raise
+        print(f"  VideoToolbox lỗi: {exc.stderr.strip()} — thử lại bằng libx264", flush=True)
+        cmd[cmd.index("-c:v") + 1] = backend = "libx264"
+        subprocess.run(cmd, check=True)
+    return backend
 
 
-def finish_audio(video, out, music=None, music_volume=0.2):
+def _videotoolbox_error(stderr):
+    for line in stderr.lower().splitlines():
+        if re.search(r"unknown encoder ['\"]h264_videotoolbox['\"]", line):
+            return True
+        if "[h264_videotoolbox @" in line and any(
+            msg in line for msg in ("-12908", "cannot create compression session", "error creating compression session",
+                                    "error while opening encoder")
+        ):
+            return True
+    return False
+
+
+def finish_audio(video, out, music=None, music_volume=validity.MUSIC_VOLUME):
     """Trộn nhạc nền (lặp cho đủ dài, nhỏ lại khi có giọng nói, fade-out 2s cuối) rồi chuẩn loudness TikTok."""
     dur = duration(video)
     loud = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"
@@ -111,7 +133,7 @@ def _gen_images(items, seeds, model, style):
         print(f"  {Path(d).name}: {subject}", flush=True)
         best, _ = image_gen.generate_best(gen, subject, Path(d) / "gen", style=style, seeds=seeds)
         dst = Path(d) / "image.png"
-        if not (dst.exists() and filecmp.cmp(best, dst, shallow=False)):  # giữ mtime → video cảnh không bị coi là cũ
+        if not (dst.exists() and filecmp.cmp(best, dst, shallow=False)):
             shutil.copy(best, dst)
 
 
@@ -119,42 +141,34 @@ def _locate(items):
     from pipeline import locate
 
     loc = locate.Locator()
-    for image, objects, out in items:
+    results = {}
+    for image, objects, out, image_sha256 in items:
+        start = time.perf_counter()
         boxes = loc.find(image, objects)
         print(f"  {Path(out).parent.name}: " + ", ".join(f"{o} {'✓' if b else '✗'}" for o, b in zip(objects, boxes)),
               flush=True)
-        Path(out).write_text(json.dumps({"objects": objects, "boxes": boxes}))
+        if validity.digest(image) != image_sha256:
+            raise RuntimeError(f"Ảnh đã đổi trong lúc định vị: {image}")
+        validity.write_json(Path(out), {"objects": objects, "boxes": boxes, "image_sha256": image_sha256})
+        results[Path(out).parent.name] = time.perf_counter() - start
+    return results
 
 
 def _build_scenes(scene_files):
     from pipeline import scene
 
-    for i, f in enumerate(scene_files, 1):
-        print(f"  {Path(f).parent.name} ({i}/{len(scene_files)})", flush=True)
-        scene.run(f)
-
-
-def scene_dir(job, i):
-    return Path(job) / f"scene_{i + 1:02}"
-
-
-def load_script(job):
-    return json.loads((Path(job) / "script.json").read_text())
-
-
-def elements(sc):
-    """Vật thể của cảnh [{cue, object}]; kịch bản cũ chỉ có 1 'cue' → 1 vật thể, không định vị."""
-    return sc.get("elements") or [{"cue": sc.get("cue", ""), "object": ""}]
-
-
-def regions(d, sc):
-    """Khung đã định vị (song song với elements), None nếu chưa có hoặc đã cũ (ảnh/vật thể đổi)."""
-    f, img = Path(d) / "regions.json", Path(d) / "image.png"
-    objects = [e["object"] for e in elements(sc)]
-    if not all(objects) or not f.exists() or f.stat().st_mtime < img.stat().st_mtime:
-        return None
-    r = json.loads(f.read_text())
-    return r["boxes"] if r["objects"] == objects else None
+    results = {}
+    for f in scene_files:
+        name = f.parent.name
+        print(f"  {name}", flush=True)
+        start = time.perf_counter()
+        row = results[name] = {}
+        try:
+            scene.run(f, timings=row)
+        except Exception as e:
+            row["error"] = str(e) or type(e).__name__
+        row["seconds"] = time.perf_counter() - start
+    return results
 
 
 # --- 4 bước trên 1 thư mục job (dùng chung cho make() và ui.py); i = chỉ số cảnh từ 0 ---
@@ -171,63 +185,167 @@ def gen_images(job, scenes, seeds=2, model="flux2-klein-4b", style="color"):
     isolated(_gen_images, items, seeds, model, style)
 
 
-def build_scenes(job, scenes, voice="Ngọc Huyền"):
-    script = load_script(job)
-    todo = []  # cảnh cần định vị vật thể (chưa có / ảnh hoặc vật thể đã đổi)
-    for i in scenes:
-        sc, d = script["scenes"][i], scene_dir(job, i)
-        objects = [e["object"] for e in elements(sc)]
-        if all(objects) and regions(d, sc) is None:
-            todo.append((str(d / "image.png"), objects, str(d / "regions.json")))
-    if todo:
-        isolated(_locate, todo)
-    files = []
-    for i in scenes:
-        sc, d = script["scenes"][i], scene_dir(job, i)
-        (d / "scene.json").write_text(json.dumps({
-            "image": "image.png", "narration": sc["narration"], "cues": [e["cue"] for e in elements(sc)],
-            "regions": regions(d, sc), "text": sc.get("on_screen_text", ""),
-            "tts": {"engine": "vieneu", "voice": voice},
-        }, ensure_ascii=False, indent=1))
-        files.append(str(d / "scene.json"))
-    isolated(_build_scenes, files)
+def build_scenes(job, scenes, voice="Ngọc Huyền", style=None, *, force=False, report=None):
+    from pipeline import scene
 
-
-def finish(job, music=None):
-    """Ghép scene.mp4 của mọi cảnh + nhạc nền → final.mp4; tạo cover.jpg nếu chưa có (giữ bìa đã chọn tay)."""
     job = Path(job)
-    final, joined = job / "final.mp4", job / "joined.mp4"
-    concat([scene_dir(job, i) / "scene.mp4" for i in range(len(load_script(job)["scenes"]))], joined)
-    finish_audio(joined, final, music)
-    joined.unlink()
-    if not (job / "cover.jpg").exists():
-        cover.make(job)
-    return final
+    standalone = report is None
+    if standalone:
+        report = {}
+    script = load_script(job)
+    rows = report["scenes"] = {}
+    steps = report.setdefault("steps", {})
+    steps.update(tts=0.0, locate=0.0, render=0.0)
+    configs, voices = {}, {}
+    try:
+        for i in scenes:
+            d = scene_dir(job, i)
+            sc = validity.scene_config(d, script["scenes"][i], voice, style)
+            configs[d] = (i, sc)
+            row = rows[d.name] = {"tts": {"seconds": 0.0, "reason": "WAV hợp lệ"},
+                                  "render": {"seconds": 0.0, "reason": "Chưa kiểm tra cảnh"},
+                                  "locate": {"seconds": 0.0, "reason": "Có khung hoặc không cần định vị"}}
+            start = time.perf_counter()
+            try:
+                inputs = validity.voice_inputs(sc)
+                if not validity.valid(d / "voice.wav", "voice.json", inputs):
+                    voices.setdefault(inputs["engine"], []).append((d, sc, inputs))
+                    row["tts"]["reason"] = "WAV thiếu hoặc cũ"
+            except (OSError, KeyError, TypeError, ValueError) as e:
+                row["tts"]["error"] = str(e)
+                raise RuntimeError(f"{d.name}: {e}") from e
+            finally:
+                row["check_voice_seconds"] = time.perf_counter() - start
+
+        errors = []
+        for items in voices.values():
+            start = time.perf_counter()
+            results = isolated(scene.build_voices, items)
+            steps["tts"] += time.perf_counter() - start
+            for name, result in results.items():
+                rows[name]["tts"].update(result)
+                if "error" in result:
+                    errors.append(f"{name}: {result['error']}")
+        if errors:
+            raise RuntimeError("Lỗi TTS — " + "; ".join(errors))
+
+        locate_items = [(str(d / "image.png"), sc["objects"], str(d / "regions.json"), validity.digest(d / "image.png"))
+                        for d, (_, sc) in configs.items() if all(sc["objects"]) and sc["regions"] is None]
+        if locate_items:
+            start = time.perf_counter()
+            located = isolated(_locate, locate_items)
+            steps["locate"] = time.perf_counter() - start
+            for d, (i, sc) in configs.items():
+                if d.name in located:
+                    sc["regions"] = regions(d, script["scenes"][i])
+                    rows[d.name]["locate"] = {"seconds": located[d.name], "reason": "Khung thiếu hoặc cũ"}
+                    if sc["regions"] is None:
+                        raise RuntimeError(f"{d.name}: chưa có khung hợp lệ sau định vị")
+
+        files = []
+        for d, (_, sc) in configs.items():
+            start = time.perf_counter()
+            stamp = validity.scene_mark(d, sc)
+            if force or not stamp:
+                rows[d.name]["render"]["reason"] = "Yêu cầu dựng lại" if force else "Cảnh thiếu hoặc cũ"
+                path = d / "scene.json"
+                validity.write_json(path, sc)
+                files.append(path)
+            else:
+                rows[d.name]["render"]["reason"] = "Cảnh hợp lệ"
+            rows[d.name]["check_scene_seconds"] = time.perf_counter() - start
+        if files:
+            start = time.perf_counter()
+            results = isolated(_build_scenes, files)
+            steps["render"] = time.perf_counter() - start
+            for name, result in results.items():
+                rows[name]["render"].update(result)
+                if "error" in result:
+                    errors.append(f"{name}: {result['error']}")
+            if errors:
+                raise RuntimeError("Lỗi dựng — " + "; ".join(errors))
+    finally:
+        if standalone:
+            validity.write_json(job / "timings.json", report)
+
+
+def finish(job, music=None, *, report=None):
+    """Ghép cảnh hợp lệ, chuẩn âm lượng và tạo bìa khi chưa có."""
+    job = Path(job)
+    final = job / "final.mp4"
+    standalone = report is None
+    if standalone:
+        report = validity.read_json(job / "timings.json")
+    result = report["final"] = {"reason": "Đang kiểm tra", "backend": None, "concat_seconds": 0.0,
+                                "audio_seconds": 0.0, "cover_seconds": 0.0}
+    start = time.perf_counter()
+    try:
+        inputs = validity.final_inputs(job, music)
+        if not inputs or not inputs["scenes"]:
+            raise RuntimeError("Cần dựng đủ cảnh hợp lệ trước khi xuất video")
+        if validity.valid(final, "final.json", inputs):
+            result["reason"] = "Final hợp lệ"
+        else:
+            result["reason"] = "Final thiếu hoặc cũ"
+            with TemporaryDirectory(dir=job) as tmp:
+                joined, temp = Path(tmp) / "joined.mp4", Path(tmp) / final.name
+                clips = [scene_dir(job, i) / "scene.mp4" for i in range(len(inputs["scenes"]))]
+                stage = time.perf_counter()
+                result["backend"] = concat(clips, joined, inputs["transition"], inputs["transition_seconds"])
+                result["concat_seconds"] = time.perf_counter() - stage
+                stage = time.perf_counter()
+                finish_audio(joined, temp, music)
+                validity.video_duration(temp)
+                result["audio_seconds"] = time.perf_counter() - stage
+                if validity.final_inputs(job, music) != inputs:
+                    raise RuntimeError("Đầu vào đã đổi trong lúc xuất video")
+                validity.publish(temp, final, "final.json", inputs)
+        if not (job / "cover.jpg").exists():
+            stage = time.perf_counter()
+            cover.make(job)
+            result["cover_seconds"] = time.perf_counter() - stage
+        return final
+    except Exception as e:
+        result["error"] = str(e)
+        raise
+    finally:
+        result["seconds"] = time.perf_counter() - start
+        if standalone:
+            validity.write_json(job / "timings.json", report)
 
 
 def make(topic, seeds=2, voice="Ngọc Huyền", seconds=(45, 70), image_model="flux2-klein-4b", job=None,
          music=None, style="color"):
     job = Path(job) if job else ROOT / "jobs" / slugify(topic)
-    t_all = time.time()
+    t_all = time.perf_counter()
+    steps = {"script": 0.0, "images": 0.0}
+    report = {"steps": steps}
+    try:
+        if not (job / "script.json").exists():
+            print("① Viết kịch bản...")
+            start = time.perf_counter()
+            write_script(job, topic, seconds)
+            steps["script"] = time.perf_counter() - start
+        script = load_script(job)
+        n = len(script["scenes"])
+        print(f"   {script.get('title', topic)} — {n} cảnh")
 
-    if not (job / "script.json").exists():
-        print("① Viết kịch bản...")
-        write_script(job, topic, seconds)
-    script = load_script(job)
-    n = len(script["scenes"])
-    print(f"   {script.get('title', topic)} — {n} cảnh")
+        todo = [i for i in range(n) if not (scene_dir(job, i) / "image.png").exists()]
+        if todo:
+            print(f"② Sinh ảnh {len(todo)} cảnh × {seeds} seed...")
+            start = time.perf_counter()
+            gen_images(job, todo, seeds, image_model, style)
+            steps["images"] = time.perf_counter() - start
 
-    todo = [i for i in range(n) if not (scene_dir(job, i) / "image.png").exists()]
-    if todo:
-        print(f"② Sinh ảnh {len(todo)} cảnh × {seeds} seed...")
-        gen_images(job, todo, seeds, image_model, style)
-
-    print("③ Dựng từng cảnh...")
-    build_scenes(job, range(n), voice)
-
-    final = finish(job, music)
-    print(f"④ Xong: {final}  (tổng {time.time() - t_all:.0f}s)")
-    return final
+        print("③ Kiểm tra và dựng cảnh...")
+        build_scenes(job, range(n), voice, style, report=report)
+        final = finish(job, music, report=report)
+        print(f"④ Xong: {final}  (tổng {time.perf_counter() - t_all:.0f}s)")
+        return final
+    finally:
+        report["seconds"] = time.perf_counter() - t_all
+        if job.is_dir():
+            validity.write_json(job / "timings.json", report)
 
 
 def main():

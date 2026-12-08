@@ -11,7 +11,7 @@ from pathlib import Path
 import gradio as gr
 
 import make_video as mv
-from pipeline import cover, image_gen, script_llm
+from pipeline import cover, image_gen, script_llm, validity
 
 JOBS = mv.ROOT / "jobs"
 MUSIC = mv.ROOT / "assets" / "music"
@@ -45,21 +45,8 @@ def need(job):
     return JOBS / job
 
 
-def scene_state(job, i):
-    """'missing' / 'stale' (ảnh hoặc lời đã đổi sau lần dựng) / 'ok' cho video của cảnh i."""
-    d = mv.scene_dir(job, i)
-    img, vid, sj = d / "image.png", d / "scene.mp4", d / "scene.json"
-    if not vid.exists() or not img.exists():
-        return "missing"
-    sc = mv.load_script(job)["scenes"][i]
-    built = json.loads(sj.read_text())
-    # scene.json mới hơn video = lần dựng trước bị hỏng giữa chừng
-    els = mv.elements(sc)
-    if (max(img.stat().st_mtime, sj.stat().st_mtime) > vid.stat().st_mtime or built["narration"] != sc["narration"]
-            or built["cues"] != [e["cue"] for e in els] or built.get("text", "") != sc.get("on_screen_text", "")
-            or (all(e["object"] for e in els) and built.get("regions") != mv.regions(d, sc))):
-        return "stale"
-    return "ok"
+def scene_state(job, i, voice=None):
+    return validity.scene_state(job, i, voice)
 
 
 def format_elements(els):
@@ -175,14 +162,14 @@ def build(job, scene, voice, which):
     if which == "this":
         todo = [int(scene) - 1]
     elif which == "pending":
-        todo = [i for i in range(n) if scene_state(job_dir, i) != "ok"]
+        todo = [i for i in range(n) if scene_state(job_dir, i, voice) != "ok"]
     else:
         todo = list(range(n))
     no_img = [i + 1 for i in todo if not (mv.scene_dir(job_dir, i) / "image.png").exists()]
     if no_img:
         raise gr.Error(f"Cảnh {no_img} chưa có ảnh (tab 2).")
     if todo:
-        mv.build_scenes(job_dir, todo, voice)
+        mv.build_scenes(job_dir, todo, voice, force=which != "pending")
     return (*scene_view(job, scene), status(job))
 
 

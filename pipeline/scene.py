@@ -17,27 +17,68 @@ Chạy: python -m pipeline.scene jobs/demo/scene.json
 import argparse
 import json
 import time
+import wave
+from tempfile import TemporaryDirectory
 from pathlib import Path
 
 import cv2
 
-from pipeline import align, render, strokes, tts
+from pipeline import align, render, strokes, tts, validity
 
-LEAD = 0.2  # mực bắt đầu chạm giấy sớm hơn lời nói một chút
+LEAD = validity.RENDER_LEAD  # mực bắt đầu chạm giấy sớm hơn lời nói một chút
 BOX = (0.05, 0.10, 0.90, 0.62)            # vùng đặt hình (x, y, w, h theo tỉ lệ khung)
 BOX_WITH_TEXT = (0.05, 0.22, 0.90, 0.50)  # có chữ on-screen: chữ ở 9–21%, hình thu xuống dưới
 
 
-def run(scene_path, lead=LEAD):
+def build_voices(items):
+    """Ghi các WAV của một engine trong cùng tiến trình con, trả kết quả từng cảnh."""
+    results = {}
+    if items and items[0][2]["engine"] == "piper":
+        items = sorted(items, key=lambda item: item[2]["voice"])
+    for d, sc, inputs in items:
+        start = time.perf_counter()
+        result = results[d.name] = {}
+        try:
+            with TemporaryDirectory(dir=d) as tmp:
+                temp = Path(tmp) / "voice.wav"
+                tts.synthesize(sc["narration"], temp, **tts.options(sc.get("tts", {})))
+                wav_duration(temp)
+                if validity.voice_inputs(sc) != inputs:
+                    raise RuntimeError("Đầu vào giọng đã đổi trong lúc đọc")
+                validity.publish(temp, d / "voice.wav", "voice.json", inputs)
+        except Exception as e:
+            result["error"] = str(e) or type(e).__name__
+        result["seconds"] = time.perf_counter() - start
+    return results
+
+
+def wav_duration(path):
+    with wave.open(str(path), "rb") as wav:
+        frames = wav.getnframes()
+        if not frames or len(wav.readframes(frames)) != frames * wav.getnchannels() * wav.getsampwidth():
+            raise ValueError(f"WAV thiếu dữ liệu: {path}")
+        return frames / wav.getframerate()
+
+
+def run(scene_path, lead=LEAD, *, timings=None):
     scene_path = Path(scene_path)
     job = scene_path.parent
     sc = json.loads(scene_path.read_text())
-    clock = time.time()
+    voice_wav = job / "voice.wav"
+    voice = validity.valid(voice_wav, "voice.json", validity.voice_inputs(sc))
+    if not voice:
+        raise RuntimeError(f"{job.name}: chưa có WAV hợp lệ")
+    image_sha256 = validity.digest(job / sc["image"])
+    secs = wav_duration(voice_wav)
+    clock = time.perf_counter()
 
-    def step(msg):
+    def step(name, msg):
         nonlocal clock
-        now = time.time()
-        print(f"  [{now - clock:5.1f}s] {msg}")
+        now = time.perf_counter()
+        elapsed = now - clock
+        if timings is not None:
+            timings[name] = elapsed
+        print(f"  [{elapsed:5.1f}s] {msg}")
         clock = now
 
     # 1. tách nét (bỏ qua nếu ảnh, vùng đặt hình và khung vật thể chưa đổi → giữ được thứ tự vẽ đã sửa tay)
@@ -51,31 +92,29 @@ def run(scene_path, lead=LEAD):
     if regions:  # vật thể không định vị được: bỏ cue, nét của nó theo khung gần nhất
         cues = [c for c, _ in found]
     old = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    if (not old or meta_path.stat().st_mtime < image.stat().st_mtime
+    if (not old or old.get("image_sha256") != image_sha256
             or old.get("box", list(BOX)) != box or old.get("regions") != regions):
         color, ink, labels, meta = strokes.extract(cv2.imread(str(image), cv2.IMREAD_UNCHANGED), box=box,
                                                    regions=regions)
         meta["regions"] = regions
+        meta["image_sha256"] = image_sha256
         cv2.imwrite(str(job / "color.png"), color)
         cv2.imwrite(str(job / "ink.png"), ink)
         cv2.imwrite(str(job / "labels.png"), labels)
         cv2.imwrite(str(job / "preview.png"), strokes.draw_preview(color, meta))
-        meta_path.write_text(json.dumps(meta))
+        validity.write_json(meta_path, meta)
+    inputs = validity.scene_inputs(job, sc, voice, lead)
+    if inputs["image_sha256"] != image_sha256:
+        raise RuntimeError(f"{job.name}: ảnh đã đổi trong lúc tách nét")
     n_elem = len(json.loads(meta_path.read_text())["elements"])
-    step(f"tách nét: {n_elem} vật thể")
+    step("strokes_seconds", f"tách nét: {n_elem} vật thể")
 
-    # 2. giọng đọc
-    opts = sc.get("tts", {})
-    voice_wav = job / "voice.wav"
-    secs = tts.synthesize(sc["narration"], voice_wav, opts.get("engine", "vieneu"), opts.get("voice"), opts.get("speed", 1.0))
-    step(f"giọng đọc: {secs:.1f}s")
-
-    # 3. mốc thời gian từng từ (khớp với lời đã chuẩn hoá — đúng như TTS đã đọc)
+    # 2. mốc thời gian từng từ (khớp với lời đã chuẩn hoá — đúng như TTS đã đọc)
     spoken = tts.normalize(sc["narration"])
     words, ratio = align.align(voice_wav, spoken, job / "words.json", job / "subs.srt")
-    step(f"whisper: khớp {ratio:.0%} kịch bản")
+    step("align_seconds", f"whisper: khớp {ratio:.0%} kịch bản")
 
-    # 4. mốc bắt đầu vẽ từng vật thể
+    # 3. mốc bắt đầu vẽ từng vật thể
     starts, after = [], 0.0
     for i in range(n_elem):
         cue = cues[i] if i < len(cues) else None
@@ -88,10 +127,19 @@ def run(scene_path, lead=LEAD):
         starts.append(t)
         print(f"    vật thể {i + 1}: {cue or '-'} → {'%.2fs' % t if t is not None else 'nối tiếp'}")
 
-    # 5. render + ghép giọng
+    step("cue_seconds", "đặt mốc vẽ")
+
+    # 4. render + ghép giọng
     out = job / "scene.mp4"
-    render.render(job, out, duration=secs + 0.8, starts=starts, audio=voice_wav, words=words, text=text)
-    step(f"render xong → {out}")
+    with TemporaryDirectory(dir=job) as tmp:
+        temp = Path(tmp) / out.name
+        render.render(job, temp, duration=secs + 0.8, starts=starts, audio=voice_wav, words=words, text=text)
+        validity.video_duration(temp)
+        current_voice = validity.valid(voice_wav, "voice.json", validity.voice_inputs(sc))
+        if validity.scene_inputs(job, sc, current_voice, lead) != inputs:
+            raise RuntimeError(f"{job.name}: đầu vào cảnh đã đổi trong lúc dựng")
+        validity.publish(temp, out, "build.json", inputs)
+    step("encode_seconds", f"render xong → {out}")
     return out
 
 
@@ -99,7 +147,17 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("scene", help="file scene.json")
     args = ap.parse_args()
-    run(args.scene)
+    from make_video import isolated
+    from pipeline import scene
+
+    path = Path(args.scene)
+    sc = json.loads(path.read_text())
+    inputs = validity.voice_inputs(sc)
+    if not validity.valid(path.parent / "voice.wav", "voice.json", inputs):
+        result = isolated(scene.build_voices, [(path.parent, sc, inputs)])[path.parent.name]
+        if "error" in result:
+            raise RuntimeError(f"{path.parent.name}: {result['error']}")
+    isolated(scene.run, path)
 
 
 if __name__ == "__main__":
