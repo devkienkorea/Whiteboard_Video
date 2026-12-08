@@ -3,11 +3,12 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd2-vieneu-engine` · `/Users/hbm/Claude/Projects/whiteboard-video-gd2` (Codex tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 3 Codex đã sửa R1–R3, chuyển Claude kiểm lại.
+- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT phần máy kiểm** (NT-1–NT-4), R1–R3 đã đóng. NT-5 chờ người dùng nghe. Chưa merge.
 - SHA gốc · `3a070746560137945993cad61007bed45800a2c6`.
 - SHA code đã review · `5fda51b7ba20a0f3c773e65ff6a10ad2990ca26d` (Codex lượt 1).
 - SHA trước lượt 3 · `ab04a062fbf73650638eb03981d4572715e2e1b7` (review lượt 2).
-- Việc tiếp theo · Claude đo lại NT-4 trên M1 và xét đóng R1–R3. NT-5 chờ người dùng nghe.
+- SHA code đã kiểm · `681668ed450e4fdba3c9c083c26064d409cf7d97` (Codex lượt 3).
+- Việc tiếp theo · Người dùng nghe `jobs/gd2-thu/nghe.md` (worktree gd2), ghi đúng/sai từng ca, rồi quyết định merge/push.
 
 ## 1. Yêu cầu
 
@@ -46,6 +47,11 @@ Codex viết bảng NT-# đầy đủ ở mục 2. Chạy bước nặng (VieNeu
 
 | Mã | Tiêu chí | Cách kiểm |
 | --- | --- | --- |
+| NT-1 | ĐẠT · `681668e` | `test_chuoi_doc_vieneu` (17 ca, transcript normalizer thật), chỉ ca 4, 5, 9, 16 có vá. Bảng tái hiện mục 2 |
+| NT-2 | ĐẠT · `681668e` | `test_anh_xa_token_goc` (9 ca), `test_gd1_nt5_phu_de_chu_goc`. Job thật `jobs/gd2-video`: `words.json` theo token gốc, cue `8 tiếng`/`08:30` đặt đúng mốc, karaoke tô `1.5`, `8/12/2026.` trên khung final |
+| NT-3 | ĐẠT · `681668e` | `test_gd2_engine_chi_dung_lai_canh_lech_dau`, `test_gd2_dau_wav_cu_thieu_doan_dung_lai_mot_lan`, `test_chi_doi_giong_giu_engine_da_luu`. Thật: `--tts-engine piper` chỉ dựng lại TTS/align/render (17,4 s), chạy lại 0,56 s |
+| NT-4 | ĐẠT · `681668e` | 146/150 (97,3%) ≥ 90%, ca 13–15 báo riêng kèm token thừa. `jobs/gd2-thu/asr.md` |
+| NT-5 | CHỜ NGƯỜI DÙNG | `jobs/gd2-thu/nghe.md` trong worktree gd2: nghe WAV từng ca số/ngày/tiền/đơn vị + 3 ca ngắn, ghi đúng/sai |
 | NT-1 | Chuỗi gửi và transcript VieNeu đúng với bộ câu, chỉ vá ca đã tái hiện | Ghi kết quả trước/sau và so transcript trong pytest |
 | NT-2 | Timestamp, phụ đề, karaoke và cue dùng token gốc | Timestamp giả cho số/ngày/tiền, cue `8 tiếng` và ca cảnh nhập |
 | NT-3 | CLI/batch/UI chọn engine, dấu WAV cũ hoặc khác engine cần dựng lại | Pytest job giả, kiểm tham số CLI và chọn UI |
@@ -116,18 +122,26 @@ HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 /Users/hbm/Claude/Projects/whiteboard
 
 Bỏ `--asr-only` khi cần sinh WAV còn thiếu hoặc cũ trước khi đo. Kết quả ghi ở `jobs/gd2-thu/asr.md`.
 
+### Lượt 4 · Claude kiểm lại + nghiệm thu · 2026-12-08
+
+- SHA và diff đã xem · `ab04a06..681668e` (`tools/gd2_asr.py`, `pipeline/tts.py`, `pipeline/validity.py`, 3 file test, fixture).
+- Pytest · `PYTHONDONTWRITEBYTECODE=1 …/.venv/bin/python -m pytest -q -p no:cacheprovider` → **114 đạt** (3,01 giây). `git diff --check` sạch.
+- ASR có Metal · `HF_HUB_OFFLINE=1 PYTHONDONTWRITEBYTECODE=1 …/.venv/bin/python -m tools.gd2_asr --asr-only` (25 giây) → **Việt/Anh 146/150 (97,3%)**. Ca 14 (4 token nghe, thừa 2) và ca 15 (3, thừa 2) có cảnh báo. Ca 16 nghe `Uống hai ly, năm trăm mi lít.`, không còn "trừ" (thiếu "li" là whisper). Ca 17 `Từ hai đến năm ly.` 5/5.
+- Vấn đề còn lại ngoài phạm vi sửa GĐ2: VieNeu đọc lặp câu rất ngắn (ca 14 WAV 1,52 s, ca 15 1,37 s). Ghi vào "Vấn đề đã biết" của PROGRESS. Kịch bản thật hiếm có cảnh một câu 1–2 từ; nếu có, báo cáo ASR giờ đã cảnh báo.
+- Đã xoá symlink `models` tạm trong worktree.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái | Ghi chú |
 | --- | --- | --- | --- | --- |
-| R1 | NÊN SỬA | `jobs/gd2-thu/do_asr.py`, `align_segments` metrics. Ca 14 `Đi thôi.`: WAV 1,52 s, whisper nghe `Đi thôi, đi thôi.`. Ca 15 `Đúng.`: WAV 1,37 s, nghe `Đúng. Đúng ha.`. Báo cáo ghi 2/2 và 1/1 vì chỉ đếm token tham chiếu khớp, không phạt token thừa (đúng điều hồ sơ 02 R4 cảnh báo). VieNeu có thể đọc lặp câu rất ngắn | MỞ | **ĐÃ SỬA**. Script trong repo, pytest tính token thừa và báo lại dữ liệu lượt 2: ca 14 và 15 đều thừa 2 token. Bảng nghe có ca 13–15. Chờ Claude đo lại. |
-| R2 | NÊN SỬA | `tts._patch_vieneu`. `"Uống" 2 ly — 500ml.` → VieNeu trước G2P: `uống hai ly trừ năm trăm mi li lít.` Gạch dài `—` bị đọc là "trừ". Kịch bản ChatGPT (luồng GĐ1) hay dùng `—`. Gạch ngắn `–` đứng tách đã ổn (`ngủ, rồi dậy`) | MỞ | **ĐÃ SỬA**. Ca 16 bỏ được “trừ” trong normalizer thật, ca 17 vẫn đọc “đến”. Fixture và pytest giữ nguyên lời gốc, WAV hai ca đã có. |
-| R3 | GÓP Ý | `validity.scene_config`. Chỉ truyền `--voice` không có `--tts-engine` thì engine bị ép `vieneu`, kể cả khi cảnh đã lưu piper. `--voice vi_VN-vais1000-medium` sẽ gửi tên giọng Piper cho VieNeu | MỞ | **ĐÃ SỬA**. Pytest xác nhận chỉ đổi giọng trên cảnh Piper thì cảnh giữ engine Piper. |
+| R1 | NÊN SỬA | `jobs/gd2-thu/do_asr.py`, `align_segments` metrics. Ca 14 `Đi thôi.`: WAV 1,52 s, whisper nghe `Đi thôi, đi thôi.`. Ca 15 `Đúng.`: WAV 1,37 s, nghe `Đúng. Đúng ha.`. Báo cáo ghi 2/2 và 1/1 vì chỉ đếm token tham chiếu khớp, không phạt token thừa (đúng điều hồ sơ 02 R4 cảnh báo). VieNeu có thể đọc lặp câu rất ngắn | ĐÓNG | **ĐÃ SỬA**. Script trong repo, pytest tính token thừa và báo lại dữ liệu lượt 2: ca 14 và 15 đều thừa 2 token. Bảng nghe có ca 13–15. Claude lượt 4: đo lại có cảnh báo ca 14, 15. |
+| R2 | NÊN SỬA | `tts._patch_vieneu`. `"Uống" 2 ly — 500ml.` → VieNeu trước G2P: `uống hai ly trừ năm trăm mi li lít.` Gạch dài `—` bị đọc là "trừ". Kịch bản ChatGPT (luồng GĐ1) hay dùng `—`. Gạch ngắn `–` đứng tách đã ổn (`ngủ, rồi dậy`) | ĐÓNG | **ĐÃ SỬA**. Ca 16 bỏ được “trừ” trong normalizer thật, ca 17 vẫn đọc “đến”. Fixture và pytest giữ nguyên lời gốc, WAV hai ca đã có. Claude lượt 4: ASR ca 16 không còn "trừ". |
+| R3 | GÓP Ý | `validity.scene_config`. Chỉ truyền `--voice` không có `--tts-engine` thì engine bị ép `vieneu`, kể cả khi cảnh đã lưu piper. `--voice vi_VN-vais1000-medium` sẽ gửi tên giọng Piper cho VieNeu | ĐÓNG | **ĐÃ SỬA**. Pytest xác nhận chỉ đổi giọng trên cảnh Piper thì cảnh giữ engine Piper. Claude lượt 4: đọc diff + pytest đạt. |
 
 ## 6. Nghiệm thu
 
 | NT-# | Kết quả tại SHA | Bằng chứng |
 | --- | --- | --- |
 
-- Kết luận · …
-- Quyết định merge/push của người dùng · …
+- Kết luận · **ĐẠT phần máy kiểm** tại `681668e`: NT-1–NT-4 đạt, R1–R2 (NÊN SỬA) và R3 (GÓP Ý) đã đóng. GĐ2 đóng hẳn khi người dùng nghe xong NT-5.
+- Quyết định merge/push của người dùng · chờ.
