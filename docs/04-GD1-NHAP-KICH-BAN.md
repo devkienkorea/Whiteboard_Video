@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd1-nhap-kich-ban` · `/Users/hbm/Claude/Projects/whiteboard-video-gd1`
-- Bước / lượt / người giữ lượt · Lượt 1 **Codex** hoàn tất plan, triển khai và kiểm tra tự động. Chờ **Claude** review lượt 2.
+- Bước / lượt / người giữ lượt · Lượt 2 Claude review + thử M1: **CHƯA ĐẠT** (R1 CHẶN, R2–R4 NÊN SỬA). Chờ **Codex** sửa ở lượt 3.
 - SHA gốc · `1c50fcfb223f77d0cea1592fc1352a47d0924b88` (`main`, đã merge GĐ0).
-- HEAD bàn giao · `71f1e38cc7eb7abb3e9a8b5195e9dffd9d9d6f29` + diff chưa commit và test mới.
-- Việc tiếp theo · Claude review plan cùng code, thử UI và pipeline thật trên M1 rồi ghi kết quả ở mục 6.
+- SHA code đã kiểm · `a47b74508700275e80dfc9b1a2a42ecdfeda3192` (Claude commit hộ phần Codex làm ở lượt 1).
+- Việc tiếp theo · Codex sửa R1–R4, cân nhắc R5–R6, thêm test; Claude thử lại NT-2 với Qwen thật và bấm UI.
 
 ## 1. Yêu cầu
 
@@ -92,15 +92,43 @@ CLI dùng slug tiêu đề nếu không chỉ định `--job`. UI dùng job đan
 - `PYTHONDONTWRITEBYTECODE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` · **82 đạt**, baseline 71. `git diff --check` đạt. Ví dụ JSON qua kiểm schema. Khởi tạo được Gradio với danh sách giọng giả. Test dùng thư mục tạm và giả model/encoder. Codex chưa bấm UI thật hoặc dựng video thật.
 - Claude thử trên M1 với job thử riêng. NT-1/3 kiểm thao tác dán, cảnh báo dài và lỗi Hangul tại UI. NT-2 dùng ít nhất một cảnh có khóa thiếu và lời có khoảng trắng đầu/cuối. NT-4 dựng rồi nhập lại với một cue/lời đổi, thêm cảnh và giảm cảnh, đối chiếu `timings.json` và final. NT-5 xem SRT và karaoke cho `10.000đ`, `8/12/2026` và cue `8 tiếng`, ghi lại khớp thời gian thực tế.
 
+### Lượt 2 · Claude review + thử trên M1 (2026-12-08)
+
+- Codex lượt 1: 306 giây, 1.246.936 token đầu vào (1.170.560 cache), 13.348 token đầu ra. Claude commit hộ thành `a47b745`.
+- Review diff `71f1e38..a47b745`. Plan mục 2 khớp hồ sơ 02 (lời gốc bất biến, Qwen chỉ điền khóa thiếu, bỏ giới hạn 8 cảnh/45 từ, Hangul theo cảnh, nhập lại theo chỉ số). Phụ đề cảnh nhập căn trực tiếp trên lời gốc là cách tạm hợp lý tới GĐ2.
+- Pytest tại `a47b745`: `PYTHONDONTWRITEBYTECODE=1 …/.venv/bin/python -m pytest -q -p no:cacheprovider` → **82 đạt**.
+- Thử thật trên M1, job `jobs/thu-gd1` trong worktree, `HF_HUB_OFFLINE=1`, `models` symlink về repo gốc, `--seeds 1`:
+
+| Lần | Đầu vào | Kết quả | Thời gian |
+|---|---|---|---|
+| 1 | 3 cảnh, cảnh 2 chỉ có `narration` (cần Qwen điền) | **Lỗi** `Cảnh 2: Qwen đã đổi lời gốc hoặc thiếu 'narration'.` Không ghi `script.json` | 34,2 giây |
+| 1b | Gọi `ScriptWriter.fill` riêng với cảnh 2 | Qwen trả đủ 3 khóa nhưng **không có** `narration` → R1. Cue Qwen chọn `"Từ ngày 8/12/2026,"` và `"hãy ngủ đủ 8 tiếng mỗi đêm"` cách 3 từ → R2 | — |
+| 2 | Cùng 3 cảnh, đủ khóa | Final 13,6 giây. `script.json` giữ khoảng trắng đầu/cuối cảnh 1. SRT ghi `10.000đ`, `8/12/2026,`; `words.json` cảnh 2: `8/12/2026,` 0,44–2,36 giây, `8` 3,44 giây, cue `8 tiếng` → 3,24 giây | 213,7 giây (ảnh 141, định vị 42,6, TTS 7,3, render 18,7) |
+| 3 | Nhập lại: sửa lời cảnh 2, bỏ cảnh 3 | Chỉ cảnh 2 TTS + render (`timings.json`: cảnh 1 "WAV hợp lệ", "Cảnh hợp lệ"). Final 2 cảnh 10,700 giây, kỳ vọng 4,300 + 6,767 − 0,4 = 10,667 (lệch 0,033) | 16,9 giây |
+
+- Chưa bấm UI thật (ô dán JSON, cảnh báo, lỗi Hangul trên giao diện). Chưa thử tăng số cảnh trên M1 (pytest có).
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái | Ghi chú |
 | --- | --- | --- | --- | --- |
+| R1 | CHẶN | `pipeline/script_llm.py` `ScriptWriter.fill`: bắt Qwen chép lại `narration`, Qwen thật trả đủ khóa thiếu nhưng bỏ `narration` → mọi JSON thiếu khóa đều lỗi (lần 1, 1b) | MỞ | Lời gốc đã được giữ vì chỉ `sc.update` khóa thiếu, `import_script` vẫn so trước/sau. Bỏ yêu cầu chép `narration` (chỉ báo lỗi nếu Qwen trả `narration` khác). Test với câu trả lời không có `narration` |
+| R2 | NÊN SỬA | `ScriptWriter.fill` không thử lại: giá trị Qwen điền làm `validate` lỗi (cue cách 3 từ ở lần 1b, object không có trong `image_subject`…) thì cả lần nhập hỏng | MỞ | Thử lại tối đa 3 lần, gửi kèm lỗi như `write()`. Kiểm từng cảnh bằng `validate` trước khi nhận |
+| R3 | NÊN SỬA | `make_video.import_script`: lỗi `CUE_GAP` chặn cứng. Tái hiện: `"Uống nước và táo mỗi sáng nhé"` với cue `nước`/`táo` → `cue 'nước' và 'táo' cách nhau 2 từ, cần ≥4` | MỞ | Trái quyết định `only_soft` (bug "ổ cứng cũ" trong PROGRESS). Chuyển lỗi cue sát thành cảnh báo |
+| R4 | NÊN SỬA | `ui.save_script` dùng `zip(s["scenes"], rows)`: Dataframe cho thêm/xoá dòng, dòng thêm bị bỏ, dòng xoá vẫn giữ cảnh, không báo | MỞ | Trước GĐ1 bảng thay cả danh sách cảnh. Giữ khóa phụ (`subtitle_source`) theo chỉ số nhưng danh sách cảnh theo số dòng, hoặc báo lỗi khi số dòng khác |
+| R5 | GÓP Ý | `parse_import` chỉ kiểm Hangul trong `narration`; `on_screen_text` có Hangul lọt qua, font Chalkboard SE thiếu glyph | MỞ | Báo lỗi theo cảnh cho cả `on_screen_text`, hoặc ghi rõ thuộc GĐ4 |
+| R6 | GÓP Ý | `script.json` sau nhập có `subtitle_source`, `topic`; dán lại chính file này vào ô nhập bị từ chối vì khóa lạ | MỞ | Bỏ qua các khóa nội bộ khi nhập, hoặc ghi trong README |
 
 ## 6. Nghiệm thu
 
 | NT-# | Kết quả tại SHA | Bằng chứng |
 | --- | --- | --- |
+| NT-1 | ĐẠT một phần · `a47b745` | Pytest; CLI M1 lần 2 giữ từng ký tự. UI chưa bấm thật |
+| NT-2 | **CHƯA ĐẠT** · `a47b745` | Qwen thật: lần 1, 1b (R1, R2) |
+| NT-3 | ĐẠT (pytest) · `a47b745` | `tests/test_script_import.py`; UI chưa bấm |
+| NT-4 | ĐẠT · `a47b745` | Pytest + M1 lần 3 (sửa 1 cảnh, giảm cảnh) |
+| NT-5 | ĐẠT · `a47b745` | M1 lần 2: SRT/words giữ `10.000đ`, `8/12/2026,`, cue `8 tiếng` 3,24 giây |
+| NT-6 | ĐẠT (pytest) · `a47b745` | Pytest + README |
 
 - Kết luận · …
 - Quyết định merge/push của người dùng · …
