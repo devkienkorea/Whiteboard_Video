@@ -80,13 +80,15 @@ def test_nt2_chi_dien_khoa_thieu_va_bao_loi_neu_doi_loi(script, tmp_path, monkey
 @pytest.mark.parametrize("field, value, error", [
     ("narration", "Việt(한글), Anh.", "Hangul"),
     ("narration", "Việt(한).", "Hangul"),
-    ("on_screen_text", "한글", "on_screen_text.*Hangul"),
-    ("elements", [{"cue": "한글", "object": "clock"}], "cue.*Hangul"),
     ("narration", 42, "narration"),
     ("elements", [None], "elements"),
     ("image_subject", None, "image_subject"),
 ])
 def test_nt3_bao_canh_loi_truoc_qwen(script, tmp_path, monkeypatch, field, value, error):
+    def missing(_voice):
+        raise FileNotFoundError("Thiếu trọng số OmniVoice")
+
+    monkeypatch.setattr(mv.validity.tts, "omnivoice_settings", missing)
     del script["scenes"][0]["image_subject"]
     script["scenes"][5][field] = value
     monkeypatch.setattr(mv, "isolated", lambda *args: pytest.fail("Phải kiểm đầu vào trước Qwen"))

@@ -33,7 +33,7 @@ BOX_WITH_TEXT = (0.05, 0.22, 0.90, 0.50)  # có chữ on-screen: chữ ở 9–2
 def build_voices(items):
     """Ghi các WAV của một engine trong cùng tiến trình con, trả kết quả từng cảnh."""
     results = {}
-    if items and items[0][2]["engine"] == "omnivoice":
+    if items and (items[0][2]["engine"] == "omnivoice" or "korean" in items[0][2]):
         return _build_omnivoice(items)
     if items and items[0][2]["engine"] == "piper":
         items = sorted(items, key=lambda item: item[2]["voice"])
@@ -51,23 +51,26 @@ def build_voices(items):
     return results
 
 
-def _publish_voice(temp, d, sc, inputs):
+def _publish_voice(temp, d, sc, inputs, *, segment_frames=None):
     wav_duration(temp)
     if validity.voice_inputs(sc) != inputs:
         raise RuntimeError("Đầu vào giọng đã đổi trong lúc đọc")
-    validity.publish(temp, d / "voice.wav", "voice.json", inputs)
+    validity.publish(temp, d / "voice.wav", "voice.json", inputs, segment_frames=segment_frames)
 
 
 def _build_omnivoice(items):
     """Chỉ đóng dấu các cảnh có đủ đoạn hợp lệ sau khi worker đã thoát."""
     with TemporaryDirectory(dir=items[0][0].parent) as tmp:
-        batch = [(Path(tmp) / f"{i}.wav", tts.options(sc["tts"])["voice"], inputs)
-                 for i, (_, sc, inputs) in enumerate(items)]
+        batch = []
+        for i, (_, sc, inputs) in enumerate(items):
+            voice = tts.options(sc["tts"])["voice"]
+            ref = tts.korean_voice(inputs["engine"], voice)
+            batch.append((Path(tmp) / f"{i}.wav", ref, {**inputs, "voice_path": voice}))
         results, _ = tts.omnivoice_batch(batch)
         for (temp, _, _), (d, sc, inputs), result in zip(batch, items, results):
             if "error" not in result:
                 try:
-                    _publish_voice(temp, d, sc, inputs)
+                    _publish_voice(temp, d, sc, inputs, segment_frames=result.pop("segment_frames", None))
                 except (OSError, ValueError, RuntimeError, wave.Error, EOFError) as e:
                     result["error"] = str(e)
     return {d.name: result for (d, _, _), result in zip(items, results)}
@@ -132,7 +135,9 @@ def run(scene_path, lead=LEAD, *, timings=None):
 
     # 2. Căn theo chuỗi đọc rồi trả mốc về đúng chữ kịch bản.
     words, ratio = align.align_segments(voice_wav, voice["inputs"]["segments"],
-                                       job / "words.json", job / "subs.srt")
+                                       job / "words.json", job / "subs.srt",
+                                       **({"segment_frames": voice["segment_frames"]}
+                                          if "segment_frames" in voice else {}))
     step("align_seconds", f"whisper: khớp {ratio:.0%} kịch bản")
 
     # 3. mốc bắt đầu vẽ từng vật thể

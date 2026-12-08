@@ -10,6 +10,9 @@ import difflib
 import json
 import re
 import unicodedata
+from bisect import bisect_right
+import tempfile
+import wave
 from pathlib import Path
 
 WHISPER_MODEL = "mlx-community/whisper-large-v3-turbo"
@@ -112,8 +115,8 @@ def align(audio, script_text, out, srt=None):
     return _save_alignment(out, srt, words, heard, ratio)
 
 
-def align_segments(audio, segments, out, srt=None):
-    """Khớp chuỗi đọc của cả WAV, rồi gom thời gian theo token gốc."""
+def _align_vietnamese(audio, segments):
+    """Khớp chuỗi đọc với WAV, rồi gom thời gian về token gốc."""
     from pipeline import tts
 
     transcript = " ".join(tts.vieneu_transcript(s["text_doc"]) if s["engine"] == "vieneu" else s["text_doc"]
@@ -147,8 +150,100 @@ def align_segments(audio, segments, out, srt=None):
     timed, _ = align_to_script(" ".join(guide), spoken)
     words = [{"word": token, "start": timed[a]["start"], "end": timed[b - 1]["end"]}
              for token, (a, b) in zip(original, ranges)]
-    return _save_alignment(out, srt, words, heard, ratio, transcript=transcript,
-                           matched_tokens=round(ratio * len(spoken)), total_tokens=len(spoken))
+    return words, heard, transcript, round(ratio * len(spoken)), len(spoken)
+
+
+def _estimate(tokens, start, end):
+    end = max(start, end)
+    step = (end - start) / len(tokens) if tokens else 0
+    return [{"word": word, "start": start + i * step, "end": start + (i + 1) * step,
+             "uoc_luong": True} for i, word in enumerate(tokens)]
+
+
+def _align_mixed(audio, segment):
+    from pipeline.tts import HANGUL
+
+    tokens = tokenize(segment["text_goc"])
+    vietnamese = [token for token in tokens if not HANGUL.search(token)]
+    transcript = " ".join(vietnamese)
+    heard = transcribe(audio, prompt=transcript) if vietnamese else []
+    aligned, ratio = align_to_script(transcript, heard)
+    with wave.open(str(audio), "rb") as wav:
+        duration = wav.getnframes() / wav.getframerate()
+    if not heard:
+        return _estimate(tokens, 0, duration), heard, transcript, 0, len(vietnamese)
+    words, start, vi = [], 0.0, 0
+    pending = []
+    for token in tokens:
+        if HANGUL.search(token):
+            pending.append(token)
+            continue
+        word = aligned[vi]
+        words.extend(_estimate(pending, start, word["start"]))
+        pending.clear()
+        words.append(word)
+        start = word["end"]
+        vi += 1
+    words.extend(_estimate(pending, start, duration))
+    return words, heard, transcript, round(ratio * len(vietnamese)), len(vietnamese)
+
+
+def _align_joined(audio, segments, frames):
+    """Căn từng clip trong WAV, rồi gộp lại theo vị trí ký tự của token gốc."""
+    from pipeline.tts import HANGUL
+
+    text = "".join(s["text_goc"] for s in segments)
+    tokens = [m for m in re.finditer(r"\S+", text) if norm_word(m[0])]
+    starts = [m.start() for m in tokens]
+    mapped = [{} for _ in tokens]
+    offset = matched = total = 0
+    heard, transcripts = [], []
+    with wave.open(str(audio), "rb") as source, tempfile.TemporaryDirectory() as tmp:
+        sr = source.getframerate()
+        clip = Path(tmp) / "segment.wav"
+        if len(frames) != len(segments):
+            raise ValueError("Thiếu khoảng mẫu của đoạn thoại")
+        for segment, (a, b) in zip(segments, frames):
+            if not 0 <= a <= b <= source.getnframes():
+                raise ValueError("Khoảng mẫu của đoạn thoại nằm ngoài WAV")
+            original = segment["text_goc"]
+            pieces = [m for m in re.finditer(r"\S+", original) if norm_word(m[0])]
+            if segment["lang"] == "ko" or a == b:
+                timed = _estimate([m[0] for m in pieces], 0, (b - a) / sr)
+            else:
+                source.setpos(a)
+                with wave.open(str(clip), "wb") as wav:
+                    wav.setparams(source.getparams())
+                    wav.writeframes(source.readframes(b - a))
+                run = _align_mixed(clip, segment) if segment["lang"] == "mixed" else _align_vietnamese(clip, [segment])
+                timed, local_heard, transcript, hits, count = run
+                heard.extend({**w, "start": w["start"] + a / sr, "end": w["end"] + a / sr} for w in local_heard)
+                transcripts.append(transcript)
+                matched += hits
+                total += count
+            for piece, word in zip(pieces, timed):
+                index = bisect_right(starts, offset + piece.start()) - 1
+                row = mapped[index]
+                start = round(a / sr + min(word["start"], (b - a) / sr), 3)
+                end = round(a / sr + min(word["end"], (b - a) / sr), 3)
+                row.update(word=tokens[index][0], start=row.get("start", start), end=end)
+                if word.get("uoc_luong") or HANGUL.search(piece[0]):
+                    row["uoc_luong"] = True
+            offset += len(original)
+    return mapped, heard, " ".join(transcripts), matched, total
+
+
+def align_segments(audio, segments, out, srt=None, *, segment_frames=None):
+    """Căn lời Việt/Anh và ước lượng mốc Hàn, luôn trả token gốc."""
+    if any(s["lang"] != "vi" for s in segments):
+        if segment_frames is None:
+            raise ValueError("Thiếu khoảng mẫu để căn lời có Hangul")
+        result = _align_joined(audio, segments, segment_frames)
+    else:
+        result = _align_vietnamese(audio, segments)
+    words, heard, transcript, matched, total = result
+    return _save_alignment(out, srt, words, heard, matched / max(1, total), transcript=transcript,
+                           matched_tokens=matched, total_tokens=total)
 
 
 def main():

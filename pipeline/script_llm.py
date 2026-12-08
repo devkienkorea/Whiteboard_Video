@@ -25,7 +25,6 @@ from pathlib import Path
 LLM_MODEL = "mlx-community/Qwen3.6-35B-A3B-4bit"
 CUE_GAP = 4  # số từ tối thiểu giữa 2 cue liên tiếp (~1.5s đọc) — sát hơn thì vật sau vẽ trễ lời
 OPTIONAL_FIELDS = ("image_subject", "elements", "on_screen_text")
-HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
 
 # 1 âm tiết tiếng Việt: phụ âm đầu + 1–3 nguyên âm + phụ âm cuối
 _V = "aàáảãạăằắẳẵặâầấẩẫậeèéẻẽẹêềếểễệiìíỉĩịoòóỏõọôồốổỗộơờớởỡợuùúủũụưừứửữựyỳýỷỹỵ"
@@ -156,13 +155,9 @@ def parse_import(raw):
         narration = sc.get("narration")
         if not isinstance(narration, str) or not narration.strip():
             raise ValueError(f"Cảnh {i}: 'narration' cần là chuỗi có nội dung.")
-        if HANGUL.search(narration):
-            raise ValueError(f"Cảnh {i}: lời có Hangul, chưa có engine đọc tiếng Hàn.")
         for key in ("image_subject", "on_screen_text"):
             if key in sc and not isinstance(sc[key], str):
                 raise ValueError(f"Cảnh {i}: '{key}' cần là chuỗi.")
-        if HANGUL.search(sc.get("on_screen_text", "")):
-            raise ValueError(f"Cảnh {i}: 'on_screen_text' có Hangul, chưa hỗ trợ hiển thị tiếng Hàn.")
         if "elements" in sc:
             els = sc["elements"]
             if not isinstance(els, list) or not 1 <= len(els) <= 3 or any(
@@ -170,8 +165,6 @@ def parse_import(raw):
                 or any(not isinstance(v, str) or not v.strip() for v in e.values()) for e in els
             ):
                 raise ValueError(f"Cảnh {i}: 'elements' cần 1–3 vật thể có chuỗi 'cue' và 'object'.")
-            if any(HANGUL.search(e["cue"]) for e in els):
-                raise ValueError(f"Cảnh {i}: 'cue' có Hangul, chưa hỗ trợ tiếng Hàn.")
     return script
 
 

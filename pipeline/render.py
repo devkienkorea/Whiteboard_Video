@@ -117,6 +117,8 @@ def text_layer(text, W, H, top=0.09, bottom=0.21, maxw=0.84):
 
     for size in range(round(W * 0.1), 20, -4):
         font = ImageFont.truetype(TEXT_FONT[0], size, index=TEXT_FONT[1])
+        if subtitles.HANGUL.search(text):
+            font = subtitles.MixedFont(font)
         lines = [" ".join(t for _, t, _ in ln) for ln in subtitles.wrap(text.split(), font, W * maxw)]
         asc, desc = font.getmetrics()
         lh = asc + desc
@@ -124,7 +126,7 @@ def text_layer(text, W, H, top=0.09, bottom=0.21, maxw=0.84):
             break
     # cân 2 dòng cho đều (tránh 1 từ rơi lẻ xuống dòng dưới): thu hẹp khổ tới khi sắp thêm dòng
     width = W * maxw
-    while len(lines) == 2:
+    while len(lines) == 2 and width > 10:
         tighter = [" ".join(t for _, t, _ in ln) for ln in subtitles.wrap(text.split(), font, width - 10)]
         if len(tighter) > 2:
             break
@@ -135,7 +137,7 @@ def text_layer(text, W, H, top=0.09, bottom=0.21, maxw=0.84):
     out = []
     for line in lines:
         x = (W - font.getlength(line)) / 2
-        d.text((x, y), line, font=font, fill=255, stroke_width=max(1, size // 28), stroke_fill=255)  # nét dày như bút dạ
+        subtitles.draw_text(d, (x, y), line, font, fill=255, stroke_width=max(1, size // 28), stroke_fill=255)  # nét dày như bút dạ
         # mở rộng lên trên/xuống dưới cho dấu thanh chồng (Ấ, Ổ...) cũng được lộ ra khi viết
         out.append((int(x), int(x + font.getlength(line)) + 1, max(0, int(y - lh / 3)), min(H, int(y + lh * 1.15)), len(line)))
         y += lh
@@ -162,8 +164,9 @@ def open_writer(path, W, H, fps, audio=None):
     cmd = [ffmpeg, "-y", "-loglevel", "error", "-f", "rawvideo", "-pix_fmt", "bgr24",
            "-s", f"{W}x{H}", "-r", str(fps), "-i", "-"]
     if audio:
-        # kéo dài audio bằng im lặng cho bằng video → ghép nhiều cảnh không bị lệch tiếng
-        cmd += ["-i", str(audio), "-af", "apad", "-shortest", "-c:a", "aac", "-b:a", "192k"]
+        # Kéo dài tiếng bằng lặng và cố định kiểu AAC để ghép cắt thẳng giữa các engine.
+        cmd += ["-i", str(audio), "-af", "apad", "-shortest", "-c:a", "aac", "-ar", "48000", "-ac", "1",
+                "-b:a", "192k"]
     cmd += [*codec, "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(path)]
     return subprocess.Popen(cmd, stdin=subprocess.PIPE)
 

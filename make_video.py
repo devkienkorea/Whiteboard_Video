@@ -186,12 +186,21 @@ def write_script(job, topic, seconds=(45, 70)):
 
 def _check_omnivoice(job, scenes, voice, tts_engine):
     checked = set()
-    for i in scenes:
+    for i, scene in enumerate(scenes):
         saved = validity.read_json(scene_dir(job, i) / "scene.json")
         opts = validity.scene_tts(saved, voice, tts_engine)
-        if opts["engine"] == "omnivoice" and opts["voice"] not in checked:
-            validity.tts.omnivoice_settings(opts["voice"])
-            checked.add(opts["voice"])
+        has_korean = validity.tts.HANGUL.search(scene.get("narration", ""))
+        if opts["engine"] != "omnivoice" and not has_korean:
+            continue
+        ref = validity.tts.korean_voice(opts["engine"], opts["voice"])
+        if ref not in checked:
+            try:
+                validity.tts.omnivoice_settings(ref)
+            except (OSError, ValueError) as e:
+                if has_korean:
+                    raise ValueError(f"Cảnh {i + 1}: lời có Hangul cần OmniVoice: {e}") from e
+                raise
+            checked.add(ref)
 
 
 def import_script(raw, job=None, *, voice=None, tts_engine=None):
@@ -200,7 +209,7 @@ def import_script(raw, job=None, *, voice=None, tts_engine=None):
 
     script = script_llm.parse_import(raw)
     job = Path(job) if job else ROOT / "jobs" / slugify(script["title"])
-    _check_omnivoice(job, range(len(script["scenes"])), voice, tts_engine)
+    _check_omnivoice(job, script["scenes"], voice, tts_engine)
     original = [sc["narration"] for sc in script["scenes"]]
     if any(key not in sc for sc in script["scenes"] for key in script_llm.OPTIONAL_FIELDS):
         filled = isolated(_fill_script, script)
@@ -255,7 +264,8 @@ def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=Non
             try:
                 inputs = validity.voice_inputs(sc)
                 if not validity.valid(d / "voice.wav", "voice.json", inputs):
-                    voices.setdefault(inputs["engine"], []).append((d, sc, inputs))
+                    group = "omnivoice" if "korean" in inputs else inputs["engine"]
+                    voices.setdefault(group, []).append((d, sc, inputs))
                     row["tts"]["reason"] = "WAV thiếu hoặc cũ"
             except (OSError, KeyError, TypeError, ValueError) as e:
                 row["tts"]["error"] = str(e)
@@ -379,7 +389,7 @@ def make(topic=None, seeds=2, voice=None, seconds=(45, 70), image_model="flux2-k
         job = Path(job) if job else ROOT / "jobs" / slugify(topic)
     try:
         if not (job / "script.json").exists():
-            _check_omnivoice(job, range(1), voice, tts_engine)
+            _check_omnivoice(job, [{}], voice, tts_engine)
             print("① Viết kịch bản...")
             start = time.perf_counter()
             write_script(job, topic, seconds)
@@ -387,7 +397,7 @@ def make(topic=None, seeds=2, voice=None, seconds=(45, 70), image_model="flux2-k
         script = load_script(job)
         n = len(script["scenes"])
         if script_path is None:
-            _check_omnivoice(job, range(n), voice, tts_engine)
+            _check_omnivoice(job, script["scenes"], voice, tts_engine)
         print(f"   {script.get('title', topic)} — {n} cảnh")
 
         todo = [i for i in range(n) if not (scene_dir(job, i) / "image.png").exists()]
