@@ -273,7 +273,8 @@ def omnivoice_settings(voice):
 
 def reading_segments(text, engine):
     """Mỗi đoạn ứng với một lần gọi engine, giữ cả khoảng trắng của lời gốc."""
-    readers = {"vieneu": _patch_vieneu, "omnivoice": str.strip, "piper": normalize, "say": normalize}
+    readers = {"vieneu": _patch_vieneu, "piper": normalize, "say": normalize,
+               "omnivoice": lambda part: vieneu_transcript(_patch_vieneu(part.strip()))}
     return [{"lang": "vi", "engine": engine, "text_goc": part,
              "text_doc": readers[engine](part)}
             for part in re.split(r"(?<=[.!?…])(?=\s+\S)", text) if part.strip()]

@@ -33,6 +33,12 @@ def test_chuoi_doc_vieneu():
     assert [i for i, s in enumerate(segments, 1) if s["text_goc"] != s["text_doc"]] == [4, 5, 9, 16]
 
 
+def test_chuoi_doc_omnivoice():
+    segments = [tts.reading_segments(case, "omnivoice")[0] for case in CASES]
+    assert [s["text_goc"] for s in segments] == CASES
+    assert [s["text_doc"] for s in segments] == TRANSCRIPTS
+
+
 @pytest.mark.parametrize("engine", ["piper", "say"])
 def test_engine_cu_van_chuan_hoa(engine):
     segments = tts.reading_segments("  Ngủ 8 tiếng.  Giá 10.000 đồng.  ", engine)
@@ -40,6 +46,7 @@ def test_engine_cu_van_chuan_hoa(engine):
     assert [s["text_doc"] for s in segments] == ["Ngủ tám tiếng.", "Giá mười nghìn đồng."]
 
 
+@pytest.mark.parametrize("engine", ["vieneu", "omnivoice"])
 @pytest.mark.parametrize(("index", "original", "spoken", "stop"), [
     (0, "8/12/2026.", "tám", None),
     (1, "08:30", "tám", "sáng"),
@@ -51,7 +58,7 @@ def test_engine_cu_van_chuan_hoa(engine):
     (9, "8", "tám", "tiếng"),
     (10, "AI", "a", "và"),
 ])
-def test_anh_xa_token_goc(tmp_path, monkeypatch, index, original, spoken, stop):
+def test_anh_xa_token_goc(tmp_path, monkeypatch, engine, index, original, spoken, stop):
     transcript = TRANSCRIPTS[index]
     tokens = transcript.split()
 
@@ -60,12 +67,15 @@ def test_anh_xa_token_goc(tmp_path, monkeypatch, index, original, spoken, stop):
         return [{"word": token, "start": i, "end": i + 0.5} for i, token in enumerate(tokens)]
 
     monkeypatch.setattr(align, "transcribe", transcribe)
-    words, ratio = align.align_segments("voice.wav", tts.reading_segments(CASES[index], "vieneu"),
+    words, ratio = align.align_segments("voice.wav", tts.reading_segments(CASES[index], engine),
                                        tmp_path / "words.json")
     assert [w["word"] for w in words] == CASES[index].split()
     assert ratio == 1
     mapped = next(w for w in words if w["word"] == original)
     assert mapped["start"] == tokens.index(spoken)
     assert mapped["end"] == (tokens.index(stop) if stop else len(tokens)) - 0.5
+    if index == 0:
+        ngay = next(w for w in words if w["word"] == "ngày")
+        assert (ngay["start"], ngay["end"]) == (tokens.index("ngày"), tokens.index("ngày") + 0.5)
     if original == "8":
         assert align.find_cue(words, "8 tiếng") == mapped["start"]

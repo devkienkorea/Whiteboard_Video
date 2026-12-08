@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd3-omnivoice` · `/Users/hbm/Claude/Projects/whiteboard-video-gd3` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 2 Claude review + đo M1: CHƯA ĐẠT, giao Codex sửa R1–R2 (lượt 3).
+- Bước / lượt / người giữ lượt · Lượt 3 Codex đã sửa R1 và ghi quyết định R2. Chờ Claude kiểm lại và nghiệm thu trên M1.
 - SHA gốc · `ba9e4a1435a2d8710dbb0ec61fbb0ece0ff516ec`, xác nhận bằng `git rev-parse 819f182^`. SHA đầy đủ trong brief (`ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`) không có trong repo.
 - SHA code đã review · `5cf9f638fc853004beb45c22c300f36b3b448b0e` (Codex lượt 1, bàn giao `aeb8e8c`). Claude xác nhận SHA gốc đúng là `ba9e4a1435a2…`, brief ghi nhầm.
-- Việc tiếp theo · Codex sửa R1–R2, Claude đo lại ASR và dựng video (NT-4, NT-5).
+- Việc tiếp theo · Claude đọc diff từ SHA lượt 2, xét R1–R2 và đo lại ASR, dựng video theo NT-4 và NT-5.
 
 ## 1. Yêu cầu
 
@@ -164,11 +164,17 @@ Ghi backend, load/synth/toàn job, peak RSS, chênh swap/áp lực bộ nhớ t�
 
   Chọn chuỗi chuẩn hoá VieNeu: cùng chuỗi người dùng đã nghe đúng 16/16 ở GĐ2, transcript biết trước, Whisper khớp cao nhất. Ca 13–15 khớp 2/2, 2/2, 1/1, không lặp như VieNeu.
 
+### Lượt 3 · Codex sửa lỗi review · 2026-12-08
+
+- Sửa từ SHA review lượt 2 `149c96cf7e6b4c1194bf5b1513aecce3f1e886b8`, sau bàn giao lượt 1 `aeb8e8cc9f1edd4ea8630e8c7188116f69f8bac5`.
+- OmniVoice nhận chuỗi chuẩn hoá VieNeu đã chọn ở lượt 2. Align dùng chuỗi này làm transcript và chuẩn hoá lại cặp từ gốc khi cần ngữ cảnh “ngày”, rồi trả mốc về token gốc.
+- `PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` → 133 đạt trong 3,30 giây. `git diff --check` sạch. Bộ test dùng normalizer thật, worker và timestamp giả. Chờ Claude chạy lại OmniVoice và Whisper trên M1 theo NT-4 và NT-5.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Nội dung | Trạng thái |
 | --- | --- | --- | --- | --- |
-| R1 | CHẶN | `pipeline/tts.py` `reading_segments`, `pipeline/align.py` 119–135 | `text_doc` OmniVoice là lời gốc: °C/km/h/USB đọc sai, ngày/giờ/tiền không kiểm được (bảng đối chứng lượt 2). Đổi `text_doc` OmniVoice = chuỗi chuẩn hoá VieNeu (`vieneu_transcript(_patch_vieneu(part.strip()))`). Align dùng `text_doc` làm transcript (đã có), và áp nhánh ngữ cảnh "ngày" (dòng 133–135) cho cả omnivoice. Cập nhật pytest chuỗi đọc + ánh xạ token gốc cho omnivoice. | MỞ |
-| R2 | GÓP Ý | `tools/omnivoice_worker.py` | Mỗi đoạn gọi `generate` riêng. Gom các đoạn cùng prompt thành lô (`generate(list, voice_clone_prompt=[p]*n)`) nhanh hơn ~12% trên M1, lỗi lô thì thử lại từng đoạn để giữ lỗi theo đoạn. Codex chọn làm hoặc không, ghi lý do. | MỞ |
+| R1 | CHẶN | `pipeline/tts.py` `reading_segments`, `pipeline/align.py` 119–135 | `text_doc` OmniVoice là lời gốc: °C/km/h/USB đọc sai, ngày/giờ/tiền không kiểm được (bảng đối chứng lượt 2). Đổi `text_doc` OmniVoice = chuỗi chuẩn hoá VieNeu (`vieneu_transcript(_patch_vieneu(part.strip()))`). Align dùng `text_doc` làm transcript (đã có), và áp nhánh ngữ cảnh "ngày" (dòng 133–135) cho cả omnivoice. Cập nhật pytest chuỗi đọc + ánh xạ token gốc cho omnivoice. | ĐÃ SỬA · Kiểm chuỗi đọc toàn bộ `tts_cases.txt`, nội dung gửi worker và mốc ngày, giờ, tiền, cue “8 tiếng”. 133 pytest đạt. |
+| R2 | GÓP Ý | `tools/omnivoice_worker.py` | Mỗi đoạn gọi `generate` riêng. Gom các đoạn cùng prompt thành lô (`generate(list, voice_clone_prompt=[p]*n)`) nhanh hơn ~12% trên M1, lỗi lô thì thử lại từng đoạn để giữ lỗi theo đoạn. Codex chọn làm hoặc không, ghi lý do. | KHÔNG SỬA · Giữ cơ chế xử lý lỗi độc lập theo đoạn. Mức tăng tốc khoảng 12% đo trên ba câu chưa đủ để thêm nhánh thử lại cả lô trong lượt sửa này. |
 
 ## 6. Nghiệm thu

@@ -82,7 +82,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 - Bước nào đã có file thì bỏ qua → sửa `script.json` / xoá `image.png` để làm lại đúng phần đó.
 
 ## Việc tiếp theo
-- [ ] **GĐ3 · OmniVoice local đang làm** (2026-12-08). Codex đã triển khai theo lô job và kiểm sandbox 123 pytest. Claude review `5cf9f638fc853004beb45c22c300f36b3b448b0e`, hoàn tất hai file trọng số còn tải dở, đo M1, kiểm ASR/video và ghi quyết định Colab. Lệnh ở `docs/06-GD3-OMNIVOICE.md` mục 4. Chờ Claude đồng bộ trạng thái GĐ3 lên trang tiến độ.
+- [ ] **GĐ3 · OmniVoice local đang làm** (2026-12-08). Codex lượt 3 đã sửa R1: dùng chuẩn hoá VieNeu cho chuỗi đọc OmniVoice và giữ mốc theo token gốc, kể cả ngữ cảnh ngày. R2 giữ sinh từng đoạn để cô lập lỗi. 133 pytest đạt. Claude kiểm lại R1–R2, đo ASR và dựng video trên M1 theo `docs/06-GD3-OMNIVOICE.md` mục 4 (NT-4, NT-5). Chờ Claude đồng bộ trạng thái GĐ3 lên trang tiến độ.
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
 - [ ] **Kế hoạch tổng "video dùng được"** (2026-12-08, đã duyệt; GĐ0 xong ở hồ sơ 03): `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`. Chốt: không thương mại hoá → dùng được OmniVoice (CC-BY-NC); kịch bản tự dán, giữ nguyên lời; Việt + Anh + Hàn; OmniVoice local trước, Colab dự phòng. GĐ0, GĐ1 đã xong (hồ sơ 03, 04), GĐ2 đã xong (hồ sơ 05). Tiếp: → GĐ3 OmniVoice → GĐ4 tiếng Hàn → GĐ6 nghiệm thu; GĐ5 hình/vẽ song song. Mỗi GĐ thành hồ sơ `docs/NN` riêng.

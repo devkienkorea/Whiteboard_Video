@@ -52,7 +52,7 @@ def test_gom_worker_giu_wav_thanh_cong_va_rate(tmp_path, omni, monkeypatch):
         result = {"sample_rate": 16000, "results": {}}
         for part in request["segments"]:
             row = result["results"][part["id"]] = {"seconds": 0.1}
-            if part["text"] == "Lỗi.":
+            if part["text"] == "lỗi.":
                 row["error"] = "lỗi giả"
             else:
                 with wave.open(part["out"], "wb") as wav:
@@ -69,7 +69,9 @@ def test_gom_worker_giu_wav_thanh_cong_va_rate(tmp_path, omni, monkeypatch):
         items.append((folder, sc, validity.voice_inputs(sc)))
     results = scene.build_voices(items)
     assert len(calls) == len(calls[0]["references"]) == 1
-    assert [s["text"] for s in calls[0]["segments"]] == ["Giá $12.", "Đọc tiếp!", "Chào.", "Lỗi.", "Cảnh sau."]
+    assert [s["text"] for s in calls[0]["segments"]] == [
+        "giá mười hai đô la mỹ.", "đọc tiếp.", "chào.", "lỗi.", "cảnh sau.",
+    ]
     assert all(s["generation"]["speed"] == 1.2 for s in calls[0]["segments"])
     assert "đoạn 2" in results["scene_1"]["error"]
     for i in (0, 2):
