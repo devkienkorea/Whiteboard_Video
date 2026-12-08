@@ -42,7 +42,20 @@ Codex viết bảng NT-# đầy đủ ở mục 2, commit local trên nhánh nà
 
 ## 2. Kế hoạch
 
-(Codex viết.)
+- Giữ phạm vi local theo hồ sơ 02. Dùng đường TTS mức job trong `scene.build_voices`. `pipeline/tts.py` gọi một worker qua JSON stdin, trả kết quả JSON qua file riêng và ghép đoạn theo rate từ WAV. Worker xử lý độc lập từng đoạn, dùng một model cho mọi giọng của job. Cảnh lỗi không được đóng dấu, WAV của các cảnh thành công được giữ để chạy tiếp.
+- `tools/omnivoice_worker.py` dùng API 0.2.1 `create_voice_clone_prompt` và `VoiceClonePrompt.save/load`. Giọng mẫu cần file âm thanh và transcript UTF-8 cùng tên đuôi `.txt`. Cache prompt trong `jobs/.omnivoice-prompts/`, khoá theo SHA-256 âm thanh, transcript, model/phiên bản và cấu hình tiền xử lý. Dùng MPS khi có, CPU khi MPS không khả dụng hoặc khi chọn `OMNIVOICE_DEVICE=cpu`. Tokenizer trên CPU khi model chạy MPS theo upstream. Worker lấy `model.sampling_rate`.
+- `pipeline/validity.py` lưu nhận diện model/phiên bản, hash mẫu, transcript, chuỗi gửi và cấu hình sinh. `make_video.py` kiểm dependency trước viết kịch bản/sinh ảnh; batch dùng cùng luồng CLI, UI thêm lựa chọn giọng mẫu. Chuỗi thử ban đầu là lời gốc, `normalize_text=False` như mặc định upstream. Claude kiểm chuỗi và WAV trên M1 trước khi chốt cách đọc. Căn và trả mốc về lời gốc qua GĐ2.
+- `tools/gd3_bench.py` đo một lô 10 cảnh khoảng 30 từ; `tools/gd2_asr.py` dùng lại fixture để ghi chuỗi gửi và báo cáo Whisper riêng cho OmniVoice. `tests/test_omnivoice.py` giả lập worker và kiểm tích hợp, không nạp model.
+
+| Mã | Tiêu chí | Cách kiểm |
+| --- | --- | --- |
+| NT-1 | Một worker cho mọi cảnh cần WAV, lỗi theo đoạn, cảnh khác vẫn có WAV và dấu | Pytest giả lập tiến trình, lỗi một đoạn và rate khác 24 kHz |
+| NT-2 | Đổi engine, nội dung mẫu, transcript hoặc tham số làm lệch dấu đúng cảnh | Pytest với WAV giả, ghi đè mẫu cùng đường dẫn |
+| NT-3 | Chọn engine từ CLI/batch/UI, báo rõ thiếu venv/trọng số/mẫu trước bước nặng | Pytest và kiểm UI trên M1 |
+| NT-4 | Whisper khớp ≥90% token Việt/Anh, báo riêng ca 13–15, chốt chuỗi đọc theo WAV thực tế | M1, bộ `tests/tts_cases.txt` và báo cáo từng ca |
+| NT-5 | Dựng trọn một video, ghi thời gian load lạnh/synth ấm/toàn job, backend, RSS và áp lực bộ nhớ/swap | M1, đối chiếu ngân sách đề xuất ≤5 phút/10 cảnh và ghi quyết định Colab vào tiến độ |
+
+Không có thay đổi phạm vi cần người dùng quyết định ở lượt triển khai.
 
 ## 3. Duyệt plan
 
