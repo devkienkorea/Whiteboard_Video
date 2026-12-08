@@ -3,7 +3,7 @@
 Chủ đề lỗi → ghi log rồi làm tiếp chủ đề sau. Chủ đề có final hợp lệ → bỏ qua, nên chạy lại cùng file
 sẽ làm tiếp phần còn dở (muốn làm lại 1 video thì xoá final.mp4 của nó).
 
-Chạy: python batch.py topics.txt [--seeds 2] [--voice "Ngọc Huyền"] [--music nhac.mp3]
+Chạy: python batch.py topics.txt [--seeds 2] [--tts-engine vieneu] [--voice "Ngọc Huyền"] [--music nhac.mp3]
 Log: jobs/batch.log
 """
 import argparse
@@ -29,7 +29,8 @@ def run(topics, **opts):
     done, skipped, failed = [], [], []
     for k, topic in enumerate(topics, 1):
         job = Path(opts["job"]) if opts.get("job") else mv.ROOT / "jobs" / mv.slugify(topic)
-        if validity.final_valid(job, opts.get("music"), opts.get("voice", "Ngọc Huyền"), opts.get("style", "color")):
+        if validity.final_valid(job, opts.get("music"), opts.get("voice"), opts.get("style", "color"),
+                                tts_engine=opts.get("tts_engine")):
             log(f"[{k}/{len(topics)}] bỏ qua (final hợp lệ): {topic}")
             skipped.append(topic)
             continue
@@ -52,7 +53,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("topics", help="file .txt, mỗi dòng 1 chủ đề")
     ap.add_argument("--seeds", type=int, default=2)
-    ap.add_argument("--voice", default="Ngọc Huyền")
+    ap.add_argument("--tts-engine", choices=list(validity.tts.DEFAULT_VOICE))
+    ap.add_argument("--voice")
     ap.add_argument("--seconds", default="45,70")
     ap.add_argument("--image-model", choices=image_gen.MODELS, default="flux2-klein-4b")
     ap.add_argument("--music", help="file nhạc nền dùng cho mọi video")
@@ -61,7 +63,7 @@ def main():
     lines = Path(args.topics).read_text().splitlines()
     topics = [t.strip() for t in lines if t.strip() and not t.strip().startswith("#")]
     run(topics, seeds=args.seeds, voice=args.voice, seconds=tuple(int(x) for x in args.seconds.split(",")),
-        image_model=args.image_model, music=args.music, style=args.style)
+        image_model=args.image_model, music=args.music, style=args.style, tts_engine=args.tts_engine)
 
 
 if __name__ == "__main__":
