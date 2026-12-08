@@ -166,23 +166,20 @@ def test_r3_cue_sat_chi_canh_bao_nhung_loi_khac_van_chan(script, tmp_path):
     assert (tmp_path / "script.json").read_bytes() == before
 
 
-def test_r4_luu_so_dong_va_giu_khoa_phu_theo_chi_so(script, tmp_path, monkeypatch):
+def test_r4_bang_khong_doi_so_canh(script, tmp_path, monkeypatch):
+    # Ảnh nằm theo chỉ số scene_XX: thêm/xoá dòng ở bảng sẽ làm lệch ảnh → chặn, đổi số cảnh qua nhập JSON.
     script["scenes"] = script["scenes"][:2]
     mv.import_script(json.dumps(script), tmp_path)
     monkeypatch.setattr(ui, "JOBS", tmp_path.parent)
     monkeypatch.setattr(ui.gr, "Info", lambda *args: None)
+    saved = (tmp_path / "script.json").read_text()
     title, rows, _, _ = ui.open_job(tmp_path.name)
-    rows.append(["Thêm đồng hồ.", "a clock", "đồng hồ = clock", "Đồng hồ"])
+    for changed in (rows + [["Thêm đồng hồ.", "a clock", "đồng hồ = clock", ""]], rows[1:]):
+        with pytest.raises(ui.gr.Error):
+            ui.save_script(tmp_path.name, title, changed)
+        assert (tmp_path / "script.json").read_text() == saved
     ui.save_script(tmp_path.name, title, rows)
-    scenes = mv.load_script(tmp_path)["scenes"]
-    assert len(scenes) == 3 and scenes[2]["narration"] == "Thêm đồng hồ."
-    assert [sc.get("subtitle_source") for sc in scenes] == ["original", "original", None]
-
-    ui.save_script(tmp_path.name, title, rows[1:])
-    scenes = mv.load_script(tmp_path)["scenes"]
-    assert len(scenes) == 2
-    assert [sc["narration"] for sc in scenes] == [row[0] for row in rows[1:]]
-    assert [sc["subtitle_source"] for sc in scenes] == ["original", "original"]
+    assert [sc["subtitle_source"] for sc in mv.load_script(tmp_path)["scenes"]] == ["original", "original"]
 
 
 def test_r6_dan_lai_script_da_luu(script, tmp_path):

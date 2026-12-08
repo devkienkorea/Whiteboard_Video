@@ -85,7 +85,7 @@ def open_job(job):
     s = mv.load_script(need(job))
     rows = [[sc["narration"], sc["image_subject"], format_elements(mv.elements(sc)), sc.get("on_screen_text", "")]
             for sc in s["scenes"]]
-    return s.get("title", ""), rows, gr.update(choices=list(range(1, len(rows) + 1)), value=1 if rows else None), status(job)
+    return s.get("title", ""), rows, gr.update(choices=list(range(1, len(rows) + 1)), value=1), status(job)
 
 
 def new_job(topic, seconds):
@@ -114,6 +114,8 @@ def import_job(raw, job):
 def save_script(job, title, rows):
     path = need(job) / "script.json"
     s = json.loads(path.read_text())
+    if len(rows) != len(s["scenes"]):
+        raise gr.Error(f"Không đổi được số cảnh ở đây (đang có {len(s['scenes'])}).")
     for k, (narration, subject, els, _) in enumerate(rows, 1):
         for e in parse_elements(els):
             if not script_llm.contains_phrase(narration, e["cue"]):
@@ -121,13 +123,9 @@ def save_script(job, title, rows):
             if e["object"] and not script_llm.contains_phrase(subject, e["object"]):
                 gr.Warning(f"Cảnh {k}: '{e['object']}' không có trong mô tả hình → có thể không định vị được.")
     s["title"] = title
-    old_scenes = s["scenes"]
-    s["scenes"] = []
-    for i, (n, sub, els, t) in enumerate(rows):
-        sc = old_scenes[i] if i < len(old_scenes) else {}
+    for sc, (n, sub, els, t) in zip(s["scenes"], rows):
         sc.pop("cue", None)
         sc.update(narration=n, image_subject=sub, elements=parse_elements(els), on_screen_text=t.strip())
-        s["scenes"].append(sc)
     validity.write_json(path, s)
     gr.Info("Đã lưu kịch bản.")
     return status(job)
@@ -271,8 +269,7 @@ def build_ui(voices):
         write_btn.click(new_job, [topic, seconds], job, **heavy)
         import_btn.click(import_job, [script_json, job], job, **heavy).success(
             open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view)
-        save_btn.click(save_script, [job, title, table], info).success(
-            open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view)
+        save_btn.click(save_script, [job, title, table], info)
         scene.change(scene_view, [job, scene], view)
         gallery.select(pick_image, [job, scene, paths], [*view, info])
         missing_btn.click(gen_missing, [job, seeds, model, style], info, **heavy).then(scene_view, [job, scene], view)
