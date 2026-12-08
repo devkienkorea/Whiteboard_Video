@@ -124,7 +124,7 @@ Thứ tự: GĐ0 → GĐ1 → GĐ2 → GĐ3 → GĐ4 → GĐ6. GĐ2 chuẩn bị
 
 ## 5. Còn mở (cần người dùng trả lời trước giai đoạn tương ứng)
 
-- GĐ1: chọn định dạng nhập (JSON hay khối text dễ viết tay hơn).
+- ~~GĐ1: chọn định dạng nhập (JSON hay khối text dễ viết tay hơn).~~ Đã chốt 2026-12-08: **JSON** (hồ sơ `docs/04-GD1-NHAP-KICH-BAN.md`).
 - GĐ3: file giọng mẫu dùng để clone (5–15 giây, sạch) — hiện chưa có trong `assets/voices/`.
 - GĐ4: có mẫu giọng tiếng Hàn riêng không, hay chấp nhận giọng Việt đọc tiếng Hàn.
 - GĐ6: thời lượng mục tiêu mỗi video.
