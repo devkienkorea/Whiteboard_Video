@@ -89,16 +89,21 @@ class Generator:
         image.save(path=str(path))
 
 
-def generate_best(gen, subject, out_dir, style="color", seeds=3, base_seed=1):
-    """Sinh `seeds` ảnh cho 1 chủ thể, chấm điểm, chép ảnh điểm cao nhất thành best.png.
-    Chạy lại trên cùng thư mục: seed nối tiếp lần trước, giữ kết quả cũ nếu prompt (chủ thể + style) không đổi."""
+def generate_candidates(gen, subject, out_dir, style="color", seeds=3, base_seed=1, *, objects=()):
+    """Sinh thêm seed, giữ điểm của các seed cũ cùng prompt và model."""
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     prompt = STYLES[style].format(subject=subject)
+    if objects:
+        prompt += (" Clearly depict each of these objects: " + "; ".join(objects) +
+                   ". Give each a clear, distinct silhouette. Avoid hiding objects behind others. "
+                   "If drawing a person, show the head and a recognizable pose.")
     scores = out_dir / "scores.json"
     prev = json.loads(scores.read_text()) if scores.exists() else {"results": []}
     base_seed = max((r["seed"] for r in prev["results"]), default=base_seed - 1) + 1
-    results = prev["results"] if prev.get("prompt") == prompt else []
+    model = getattr(gen, "name", None)
+    results = [r for r in prev["results"] if (out_dir / r["path"]).is_file()] if (
+        prev.get("prompt") == prompt and prev.get("model") == model) else []
     for seed in range(base_seed, base_seed + seeds):
         path = out_dir / f"seed_{seed}.png"
         t0 = time.time()
@@ -107,10 +112,23 @@ def generate_best(gen, subject, out_dir, style="color", seeds=3, base_seed=1):
         m.update(seed=seed, path=path.name, gen_seconds=round(time.time() - t0, 1))
         results.append(m)
         print(f"    seed {seed}: điểm {m['score']:5.1f}  ({m['gen_seconds']}s, {m['n_strokes']} nét)")
-    best = max(results, key=lambda r: r["score"])
+    data = {"subject": subject, "prompt": prompt, "model": model, "results": results}
+    scores.write_text(json.dumps(data, indent=1))
+    return data
+
+
+def select_best(out_dir, candidates, *, coverage=False):
+    """Ưu tiên số vật thể đủ nét, rồi dùng điểm sạch nét để phá hòa."""
+    results = candidates["results"]
+    best = max(results, key=lambda r: (r["coverage"] if coverage else 0, r["score"]))
     (out_dir / "best.png").write_bytes((out_dir / best["path"]).read_bytes())
-    scores.write_text(json.dumps({"subject": subject, "prompt": prompt, "results": results}, indent=1))
     return out_dir / "best.png", best
+
+
+def generate_best(gen, subject, out_dir, style="color", seeds=3, base_seed=1):
+    """Sinh nhiều seed và chọn theo điểm sạch nét cho CLI ảnh độc lập."""
+    data = generate_candidates(gen, subject, out_dir, style, seeds, base_seed)
+    return select_best(Path(out_dir), data)
 
 
 def main():

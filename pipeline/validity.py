@@ -162,7 +162,7 @@ def voice_inputs(sc):
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
     strokes = d / "strokes.json"
-    render = {"version": 2, "lead": lead}  # AAC mono 48 kHz cho ghép cắt thẳng
+    render = {"version": 3, "lead": lead}  # Lịch ưu tiên mốc cue
     if tts.HANGUL.search(sc["narration"] + sc.get("text", "")):
         from pipeline.subtitles import KOREAN_FONT
 

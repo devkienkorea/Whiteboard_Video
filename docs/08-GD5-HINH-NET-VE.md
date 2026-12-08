@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd5-hinh-net-ve` · `/Users/hbm/Claude/Projects/whiteboard-video-gd5` (Claude tạo từ `main`). Symlink `models` trỏ về repo gốc, không commit.
-- Bước / lượt / người giữ lượt · Lượt 1 Codex: lập plan và triển khai.
+- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai và tự kiểm. Lượt 2 Claude review, đo M1 và nghiệm thu.
 - SHA gốc · `0189767f965e5dda3067e995b2a364bc6ae88749` (`main` sau GĐ4).
-- SHA brief · ghi trong khối bàn giao của Claude.
-- Việc tiếp theo · Codex viết mục 2, triển khai, ghi lượt 1 ở mục 4 cùng lệnh Claude cần chạy trên M1.
+- SHA brief · `8596da61fd46a00e335b8892954745f78009e963`.
+- Việc tiếp theo · Claude chạy lệnh mục 4, đối chiếu NT-1 đến NT-5 và trình video cho người dùng.
 
 ## 1. Yêu cầu
 
@@ -73,12 +73,86 @@ Khung hình tham khảo (ngoài repo): `/private/tmp/claude-501/s/121892760827/s
 
 ## 2. Kế hoạch
 
-_(Codex viết.)_
+- `pipeline/render.py`: nếu chữ không kịp trước mốc vật đầu, viết sau các vật thể. Ưu tiên thời điểm chạm bằng cách nén phần vẽ và tô trước mốc kế tiếp, kể cả nén tới mức hiện nhanh. Giữ ảnh đầy đủ ở khung cuối và giữ outro. Khởi tạo ngòi tại điểm bắt đầu bước đầu tiên trong ảnh.
+- `pipeline/scene.py`, `pipeline/strokes.py`, `pipeline/validity.py`: đối chiếu cue với nhóm nét, báo cảnh và vật trong log và `timings.json` nếu thiếu khung, khung dưới 0,5% diện tích ảnh, nhóm không có đường vẽ hoặc có dưới 100 pixel mực ở canvas chuẩn (bắt 68 px ở cảnh 5). Vẫn dựng ảnh cũ, giữ phần nét có sẵn và gắn cảnh báo vào kết quả đo. Tăng phiên bản lịch trong dấu cảnh.
+- `pipeline/image_gen.py`, `make_video.py`, `pipeline/script_llm.py`: thêm danh sách vật thể nhìn rõ vào prompt, yêu cầu tên vật thể cụ thể ở kịch bản AI. Sinh seed và định vị theo hai lượt `isolated()` liên tiếp. Ưu tiên số vật đủ khung và đủ nét, dùng điểm pixel để phá hòa. Giữ seed tốt nhất sẵn có, thiếu vật thì cảnh báo khi dựng và có thể yêu cầu sinh thêm. Ước tính ~50 s sinh + ~6 s định vị mỗi seed mới, cộng nạp model và tách nét. Lưu khung của seed thắng để tái sử dụng khi dựng.
+- `tools/gd5_moc_cham.py`, `tests/test_gd5.py`: đo theo lịch dùng chung với render, quy đổi sang khung 30 fps, báo riêng cảnh có cue cách dưới 4 token, xuất PNG tại cue và khung cuối. Dùng lịch baseline từ mã SHA gốc khi đo video cũ. Kiểm logic bằng fixture giả, đo và xem hình thật trên M1.
+
+| Mã | Điều kiện | Cách kiểm |
+|---|---|---|
+| NT-1 | L1 · sai lệch tuyệt đối ≤ 0,3 s với vật có nét ngoài cảnh CUE_GAP. Báo riêng vật thiếu nét theo NT-3. | Pytest cue sớm và vật dài, bảng trước/sau job giữ ảnh, xem hình đủ ở cuối. |
+| NT-2 | L2 · ngòi ở điểm bắt đầu trong khung, chuyển cảnh vẫn mượt. | Pytest lịch và xem khung đầu cùng đoạn chuyển cảnh. |
+| NT-3 | L3 · cảnh 5 cũ báo thiếu nét ở vật office, báo cáo chỉ đúng cảnh và cue. | Pytest ngưỡng, đối chiếu log, bảng đo và timings. |
+| NT-4 | L4 · ảnh mới cảnh 2, 5, 6 thể hiện đủ vật và dễ hiểu. | Pytest prompt và seed giả, so PNG và điểm định vị M1, người dùng xem video. |
+| NT-5 | Dấu cảnh cũ mất hiệu lực một lần, chạy lại job giữ nguyên không render và ≤ 60 giây. | Pytest toàn bộ, log, SHA dấu và mtime trước/sau lần chạy lại. |
 
 ## 3. Duyệt plan
 
 Người dùng giao làm luôn, không duyệt plan riêng (mục 1). Claude review plan cùng code ở lượt 2.
 
 ## 4. Các lượt
+
+### Lượt 1 · Codex · 2026-12-08
+
+- `PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider`: 147 đạt. `git diff --check`: sạch. Bộ thử có render bằng bộ ghi khung giả, kiểm hai mốc chạm và nét đầy đủ ở khung cuối. FFmpeg xuất đủ 3 PNG đầu/cue/cuối trên clip giả 128×128, và khối lệnh M1 qua kiểm cú pháp `bash -n`.
+- Công cụ đo chạy đọc dữ liệu lưu của `gd5-mau` với lịch SHA gốc và mô phỏng lịch mới, chưa dựng lại. Cảnh 1: 0,333 → 0,000 s, 1,333 → 0,433 s cho hai vật đầu. Cảnh 1, 2, 6 thuộc CUE_GAP. Vật có đường vẽ lệch tối đa 0,213 s trong mô phỏng. Cảnh 5 vẫn báo office không có bước draw, với 161 px mực theo nhãn cả canvas. Số 68 px ở brief đo trong khung định vị.
+- Bằng chứng ảnh thật mới và nghiệm thu NT-1 đến NT-5 chờ Claude trên M1. Các bước FLUX, locate, whisper và VieNeu chưa chạy trong sandbox.
+
+### Lệnh Claude chạy trên M1
+
+Chạy cả khối bằng Bash tại SHA bàn giao. Mỗi lần chạy chọn một thư mục thử mới bên dưới `jobs/` của repo gốc. Đo baseline bằng lịch từ đúng SHA gốc, xuất khung từ video đã lưu. Lần dựng thứ nhất giữ ảnh và khung cũ. Lần dựng L4 lấy bản sao đã dựng ở lượt L1–L3 và chuyển ba ảnh lỗi sang thư mục bằng chứng, để CLI chỉ sinh ảnh thiếu ở ba cảnh này.
+
+```bash
+set -euo pipefail
+wt=/Users/hbm/Claude/Projects/whiteboard-video-gd5
+py=/Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python
+src=/Users/hbm/Claude/Projects/whiteboard-video/jobs/gd5-mau
+out="$(mktemp -d /Users/hbm/Claude/Projects/whiteboard-video/jobs/gd5-nghiem-thu.XXXXXX)"
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+cd "$wt"
+git rev-parse HEAD
+git diff --check
+"$py" -m pytest -q -p no:cacheprovider
+git -C "$wt" show 0189767f965e5dda3067e995b2a364bc6ae88749:pipeline/render.py > "$out/render_goc.py"
+"$py" "$wt/tools/gd5_moc_cham.py" "$src" --legacy-render "$out/render_goc.py" \
+  --frames "$out/khung-goc" | tee "$out/moc-goc.txt"
+
+job_anh_cu="$out/anh-cu"
+job_anh_moi="$out/anh-moi"
+anh_goc_l4="$out/anh-goc-l4"
+khung_anh_cu="$out/khung-anh-cu"
+khung_anh_moi="$out/khung-anh-moi"
+cli="$wt/make_video.py"
+do_moc="$wt/tools/gd5_moc_cham.py"
+/bin/cp -Rp "$src" "$job_anh_cu"
+"$py" "$cli" "GD5 giữ ảnh cũ" --job "$job_anh_cu" 2>&1 | tee "$out/dung-anh-cu.log"
+cp "$job_anh_cu/timings.json" "$out/timings-anh-cu.json"
+"$py" "$do_moc" "$job_anh_cu" --frames "$khung_anh_cu" | tee "$out/moc-anh-cu.txt"
+for i in 01 02 03 04 05 06; do
+  cmp "$src/scene_$i/image.png" "$job_anh_cu/scene_$i/image.png"
+  cmp "$src/scene_$i/regions.json" "$job_anh_cu/scene_$i/regions.json"
+done
+stat -f '%N %m %i %z' "$job_anh_cu"/scene_*/scene.mp4 "$job_anh_cu"/scene_*/build.json \
+  "$job_anh_cu/final.mp4" "$job_anh_cu/final.json" > "$out/dau-truoc-chay-lai.txt"
+{ time "$py" "$cli" "GD5 giữ ảnh cũ" --job "$job_anh_cu"; } 2>&1 | tee "$out/chay-lai.log"
+cp "$job_anh_cu/timings.json" "$out/timings-chay-lai.json"
+stat -f '%N %m %i %z' "$job_anh_cu"/scene_*/scene.mp4 "$job_anh_cu"/scene_*/build.json \
+  "$job_anh_cu/final.mp4" "$job_anh_cu/final.json" > "$out/dau-sau-chay-lai.txt"
+diff -u "$out/dau-truoc-chay-lai.txt" "$out/dau-sau-chay-lai.txt"
+/bin/cp -Rp "$job_anh_cu" "$job_anh_moi"
+mkdir "$anh_goc_l4"
+for i in 02 05 06; do
+  mv "$job_anh_moi/scene_$i/image.png" "$anh_goc_l4/scene_$i.png"
+done
+"$py" "$cli" "GD5 thử ảnh mới" --job "$job_anh_moi" --seeds 2 2>&1 | tee "$out/dung-anh-moi.log"
+"$py" "$do_moc" "$job_anh_moi" --frames "$khung_anh_moi" | tee "$out/moc-anh-moi.txt"
+for i in 01 03 04; do
+  cmp "$job_anh_cu/scene_$i/image.png" "$job_anh_moi/scene_$i/image.png"
+  cmp "$job_anh_cu/scene_$i/build.json" "$job_anh_moi/scene_$i/build.json"
+done
+printf '%s\n' "$out"
+```
+
+Ghi kết quả theo NT-# từ log, `timings-*.json`, `moc-*.txt`, ảnh `khung-*` và `anh-moi/scene_{02,05,06}/gen/scores.json`. Xem khung đầu và đoạn chuyển cảnh khi so `gd5-mau/final.mp4` với `anh-cu/final.mp4`. Xem ba cảnh L4 trong `anh-moi/final.mp4` và đưa video này cho người dùng.
 
 ## 5. Lỗi review

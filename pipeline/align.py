@@ -68,14 +68,22 @@ def align_to_script(script_text, heard):
     return words, matched / max(1, len(tokens))
 
 
-def find_cue(words, phrase, after=0.0):
-    """Thời điểm bắt đầu nói cụm từ `phrase` (lần đầu sau `after` giây). None nếu không thấy."""
+def find_cue_index(words, phrase, after=0.0):
+    """Chỉ số token đầu của cue, dùng cùng quy tắc khớp với find_cue."""
     target = [norm_word(w) for w in phrase.split() if norm_word(w)]
+    if not target:
+        return None
     seq = [norm_word(w["word"]) for w in words]
     for i in range(len(seq) - len(target) + 1):
         if seq[i:i + len(target)] == target and words[i]["start"] >= after:
-            return words[i]["start"]
+            return i
     return None
+
+
+def find_cue(words, phrase, after=0.0):
+    """Thời điểm bắt đầu nói cụm từ `phrase` (lần đầu sau `after` giây). None nếu không thấy."""
+    i = find_cue_index(words, phrase, after)
+    return words[i]["start"] if i is not None else None
 
 
 def chunk_words(words, max_words=6):

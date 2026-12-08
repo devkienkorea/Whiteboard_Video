@@ -84,6 +84,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 - Bước nào đã có file thì bỏ qua → sửa `script.json` / xoá `image.png` để làm lại đúng phần đó.
 
 ## Việc tiếp theo
+- [ ] **GĐ5 · hình và nét vẽ · đang làm** (2026-12-08, `codex/gd5-hinh-net-ve`). Codex đã triển khai lịch ưu tiên cue, đặt tay gần nét đầu, báo vật thiếu nét và chấm seed theo vật thể định vị được. 147 pytest đạt. Claude review, dựng hai bản sao mẫu trên M1, đo L1–L4, đưa video cho người dùng và đồng bộ trạng thái trang tiến độ. Lệnh và tiêu chí ở `docs/08-GD5-HINH-NET-VE.md`.
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
 - [ ] **Kế hoạch tổng "video dùng được"** (2026-12-08, đã duyệt; GĐ0 xong ở hồ sơ 03): `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`. Chốt: không thương mại hoá → dùng được OmniVoice (CC-BY-NC); kịch bản tự dán, giữ nguyên lời; Việt + Anh + Hàn; OmniVoice local trước, Colab dự phòng. GĐ0, GĐ1 đã xong (hồ sơ 03, 04), GĐ2, GĐ3, GĐ4 đã xong (hồ sơ 05, 06, 07). Tiếp: → GĐ5 hình/vẽ → GĐ6 nghiệm thu; GĐ5 hình/vẽ song song. Mỗi GĐ thành hồ sơ `docs/NN` riêng.

@@ -297,6 +297,20 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
     return color, (ink_soft * 255).astype(np.uint8), labels.astype(np.uint16), meta
 
 
+def drawable_region(region, element, ink_pixels, canvas):
+    """Bỏ khung đốm dưới 0,5% ảnh hoặc nhóm có quá ít mực để thấy khi vẽ."""
+    if region is not None:
+        x0, y0, x1, y1 = region
+        if (x1 - x0) * (y1 - y0) < 0.005:
+            return False
+    W, H = canvas
+    return bool(element and element["strokes"] and ink_pixels >= 100 * W * H / (1080 * 1920))
+
+
+def ink_counts(ink, labels):
+    return np.bincount(labels[ink > 0].astype(np.int32))
+
+
 def draw_preview(color, meta):
     W, H = meta["canvas"]
     prev = (color * 0.25 + 191).astype(np.uint8)
