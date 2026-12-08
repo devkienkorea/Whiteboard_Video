@@ -144,4 +144,4 @@ Bỏ `--asr-only` khi cần sinh WAV còn thiếu hoặc cũ trước khi đo. K
 | --- | --- | --- |
 
 - Kết luận · **ĐẠT** tại `681668e`: NT-1–NT-5 đạt, R1–R2 (NÊN SỬA) và R3 (GÓP Ý) đã đóng.
-- Quyết định merge/push của người dùng · 2026-12-08 "tất cả đúng, merge đi": merge vào `main`, chưa push.
+- Quyết định merge/push của người dùng · 2026-12-08 "tất cả đúng, merge đi": đã merge vào `main` (`48a4c87`), 114 pytest đạt trên `main`, chưa push.
