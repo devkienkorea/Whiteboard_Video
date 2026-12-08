@@ -46,6 +46,37 @@ giọng + whisper + render ~4GB. Nên tắt bớt app nặng (máy ảo Docker/C
 `topics.txt`: mỗi dòng 1 chủ đề (dòng trống / `#` bỏ qua). Chủ đề lỗi được ghi vào `jobs/batch.log` rồi làm tiếp
 chủ đề sau; chủ đề đã có `final.mp4` thì bỏ qua → chạy lại cùng file là làm tiếp phần dở. ~15 phút/video.
 
+## Nhập kịch bản JSON đã duyệt
+
+```bash
+.venv/bin/python make_video.py --script kich-ban.json
+.venv/bin/python make_video.py --script kich-ban-moi.json --job jobs/nghi-mat-khi-lam-viec
+```
+
+Mặc định CLI đặt tên job theo `title`. Trong tab **Kịch bản**, dán JSON và bấm **Nhập vào job đang chọn hoặc tạo job theo tiêu đề**. Nhập lại giữ ảnh theo số cảnh. CLI tự sinh ảnh còn thiếu, còn UI cho sinh ảnh ở tab **Ảnh**. Khi xuất lại, video chỉ ghép các cảnh có trong JSON mới.
+
+Nếu đủ trường, bước nhập lưu ngay. Nếu thiếu trường tùy chọn, Qwen bổ sung và kiểm lại lời gốc trước khi lưu. Cảnh dài hơn 45 từ sẽ có cảnh báo. Lời thoại có Hangul báo lỗi theo số cảnh.
+
+**Prompt mẫu cho ChatGPT**
+
+```text
+Chuyển kịch bản đã duyệt tôi gửi bên dưới thành đúng một object JSON UTF-8.
+Trả JSON thuần, không có hàng rào Markdown. Gốc chỉ gồm title và scenes.
+title là tiêu đề video. scenes là mảng cảnh theo thứ tự tôi gửi.
+Trong mỗi cảnh chỉ dùng các khóa sau:
+- narration: chép nguyên văn lời thoại cảnh, giữ mọi dấu câu, xuống dòng,
+  khoảng trắng đầu/cuối, chữ số và đơn vị. Không tóm tắt hay viết lại.
+- image_subject: mô tả một hình doodle tiếng Anh, tối đa 3 vật thể cụ thể.
+- elements: mảng 1–3 object có cue và object. cue là cụm nguyên văn trong
+  narration, theo thứ tự xuất hiện, mỗi vị trí bắt đầu cách cue trước ít
+  nhất 4 từ (CUE_GAP). object là tên tiếng Anh chép từ image_subject.
+- on_screen_text: tối đa 5 từ và 32 ký tự, dùng "" nếu không cần chữ.
+
+[Dán kịch bản đã duyệt ở đây]
+```
+
+Xem ví dụ đầy đủ trong [hồ sơ GĐ1](docs/04-GD1-NHAP-KICH-BAN.md#schema-nhập).
+
 ## Web UI duyệt từng bước
 ```bash
 .venv/bin/python ui.py     # mở http://127.0.0.1:7860

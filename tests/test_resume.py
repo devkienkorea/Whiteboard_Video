@@ -1,5 +1,6 @@
 """Nghiệm thu GĐ0 bằng job tạm, không dùng model hoặc encoder thật."""
 import io
+import json
 import subprocess
 import wave
 from pathlib import Path
@@ -9,7 +10,7 @@ import pytest
 
 import batch
 import make_video as mv
-from pipeline import render, scene, tts, validity as v
+from pipeline import align, render, scene, tts, validity as v
 
 
 @pytest.fixture
@@ -226,6 +227,8 @@ def test_nt5_fallback_va_timings(job, calls, monkeypatch, stderr, fallback):
 
 _concat = mv.concat
 _render = render.render
+_align = align.align
+_find_cue = align.find_cue
 
 
 def test_nt4_render_kiem_ma_thoat(tmp_path, monkeypatch):
@@ -295,3 +298,93 @@ def test_nt2_loi_chuan_am_luong_giu_final_cu(job, calls, monkeypatch):
     assert final.read_bytes() == previous
     assert v.final_valid(job)
     assert not v.final_valid(job, music=music)
+
+
+def test_gd1_nt4_nhap_lai_doi_canh_va_so_canh(job, calls, monkeypatch):
+    def gen_images(job, indices, *args):
+        calls.append(("ảnh", list(indices)))
+        for i in indices:
+            d = v.scene_dir(job, i)
+            d.mkdir()
+            (d / "image.png").write_bytes(b"anh moi")
+
+    def locate(items):
+        for image, objects, out, sha in items:
+            v.write_json(Path(out), {"objects": objects, "boxes": [None], "image_sha256": sha})
+        return {Path(out).parent.name: 0 for _, _, out, _ in items}
+
+    concat = mv.concat
+
+    def track_concat(clips, *args):
+        calls.append(("ghép", [p.parent.name for p in clips]))
+        return concat(clips, *args)
+
+    monkeypatch.setattr(mv, "gen_images", gen_images)
+    monkeypatch.setattr(mv, "_locate", locate)
+    monkeypatch.setattr(mv, "concat", track_concat)
+    script = {"title": "Nghỉ mắt", "scenes": [
+        {"narration": f"Cảnh {i} có đồng hồ.", "image_subject": "a clock",
+         "elements": [{"cue": "đồng hồ", "object": "clock"}], "on_screen_text": ""}
+        for i in range(1, 4)
+    ]}
+    src = job.parent / "nhap.json"
+
+    def write_source():
+        v.write_json(src, script)
+
+    write_source()
+    mv.make(job=job, script_path=src)
+    assert ("ảnh", [2]) in calls
+    assert all(v.scene_state(job, i) == "ok" for i in range(3))
+    calls.clear()
+
+    script["scenes"][1]["narration"] = "  Cảnh 2 có đồng hồ.  "
+    write_source()
+    mv.import_script(src.read_text(), job)
+    assert [v.scene_state(job, i) for i in range(3)] == ["ok", "stale", "ok"]
+    mv.make(job=job, script_path=src)
+    assert calls == ["_build_scenes", ("render", "scene_02"), ("ghép", ["scene_01", "scene_02", "scene_03"]),
+                     "concat", "audio"]
+    calls.clear()
+
+    script["scenes"][1]["elements"][0]["cue"] = "hồ"
+    write_source()
+    mv.import_script(src.read_text(), job)
+    assert [v.scene_state(job, i) for i in range(3)] == ["ok", "stale", "ok"]
+    script["scenes"] = script["scenes"][:1]
+    write_source()
+    mv.make(job=job, script_path=src)
+    assert calls == [("ghép", ["scene_01"]), "concat", "audio"]
+    assert (v.scene_dir(job, 2) / "image.png").is_file()
+    assert len(v.read_json(job / "final.json")["inputs"]["scenes"]) == 1
+
+
+def test_gd1_nt5_phu_de_chu_goc(job, calls, monkeypatch):
+    narration = "  Ngủ 8 tiếng ngày 8/12/2026, dành 10.000đ.  "
+    raw = json.dumps({"title": "Nghỉ", "scenes": [
+        {"narration": narration, "image_subject": "a clock",
+         "elements": [{"cue": "8 tiếng", "object": "clock"}], "on_screen_text": "Ngủ đủ 8 tiếng"}
+    ]})
+    mv.import_script(raw, job)
+    d = v.scene_dir(job, 0)
+    v.write_json(d / "regions.json", {"objects": ["clock"], "boxes": [None],
+                                     "image_sha256": v.digest(d / "image.png")})
+
+    def transcribe(audio, prompt):
+        assert prompt == narration
+        return [{"word": word, "start": i / 4, "end": (i + 1) / 4}
+                for i, word in enumerate(tts.normalize(narration).split())]
+
+    def render_scene(d, out, **opts):
+        assert opts["text"] == "Ngủ đủ 8 tiếng"
+        assert [w["word"] for w in opts["words"]] == narration.split()
+        out.write_bytes(b"video")
+
+    monkeypatch.setattr(scene.align, "align", _align)
+    monkeypatch.setattr(scene.align, "find_cue", _find_cue)
+    monkeypatch.setattr(align, "transcribe", transcribe)
+    monkeypatch.setattr(scene.render, "render", render_scene)
+    mv.make("Nghỉ", job=job)
+    assert v.voice_inputs(v.read_json(d / "scene.json"))["sentences"] == tts.spoken_sentences(narration)
+    assert "8/12/2026," in (d / "subs.srt").read_text()
+    assert "10.000đ." in (d / "subs.srt").read_text()

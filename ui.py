@@ -32,7 +32,7 @@ def voice_choices(presets):
 
 
 def job_names():
-    return sorted(p.name for p in JOBS.iterdir() if (p / "script.json").exists())
+    return sorted(p.parent.name for p in JOBS.glob("*/script.json"))
 
 
 def music_files():
@@ -65,7 +65,7 @@ def parse_elements(text):
 
 def status(job):
     if not job:
-        return "Chọn job có sẵn hoặc viết kịch bản cho chủ đề mới."
+        return "Chọn job có sẵn, dán JSON hoặc viết kịch bản cho chủ đề mới."
     job = JOBS / job
     label = {"missing": "Chưa dựng", "stale": "cũ, cần dựng lại", "ok": "Đã dựng"}
     rows = ["| Cảnh | Ảnh | Video cảnh |", "|---|---|---|"]
@@ -100,6 +100,17 @@ def new_job(topic, seconds):
     return gr.update(choices=job_names(), value=job.name)
 
 
+def import_job(raw, job):
+    try:
+        path, warnings = mv.import_script(raw, need(job) if job else None)
+    except (OSError, ValueError) as e:
+        raise gr.Error(str(e)) from e
+    for warning in warnings:
+        gr.Warning(warning)
+    gr.Info(f"Đã nhập kịch bản vào job {path.name}.")
+    return gr.update(choices=job_names(), value=path.name)
+
+
 def save_script(job, title, rows):
     path = need(job) / "script.json"
     s = json.loads(path.read_text())
@@ -112,9 +123,10 @@ def save_script(job, title, rows):
             if e["object"] and not script_llm.contains_phrase(subject, e["object"]):
                 gr.Warning(f"Cảnh {k}: '{e['object']}' không có trong mô tả hình → có thể không định vị được.")
     s["title"] = title
-    s["scenes"] = [{"narration": n, "image_subject": sub, "elements": parse_elements(els), "on_screen_text": t.strip()}
-                   for n, sub, els, t in rows]
-    path.write_text(json.dumps(s, ensure_ascii=False, indent=1))
+    for sc, (n, sub, els, t) in zip(s["scenes"], rows):
+        sc.pop("cue", None)
+        sc.update(narration=n, image_subject=sub, elements=parse_elements(els), on_screen_text=t.strip())
+    validity.write_json(path, s)
     gr.Info("Đã lưu kịch bản.")
     return status(job)
 
@@ -210,6 +222,8 @@ def build_ui(voices):
             with gr.Column(scale=4):
                 with gr.Tabs():
                     with gr.Tab("1. Kịch bản"):
+                        script_json = gr.Textbox(label="Dán kịch bản JSON", lines=4)
+                        import_btn = gr.Button("Nhập vào job đang chọn hoặc tạo job theo tiêu đề")
                         title = gr.Textbox(label="Tiêu đề")
                         table = gr.Dataframe(headers=["Lời thoại", "Mô tả hình (tiếng Anh)", "Vật thể: cụm từ = tên tiếng Anh; …",
                                                       "Chữ trên màn hình (1–5 từ, để trống = không)"],
@@ -253,6 +267,8 @@ def build_ui(voices):
         job.change(open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view).then(
             lambda j: str(JOBS / j / "final.mp4") if j and (JOBS / j / "final.mp4").exists() else None, job, final)
         write_btn.click(new_job, [topic, seconds], job, **heavy)
+        import_btn.click(import_job, [script_json, job], job, **heavy).success(
+            open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view)
         save_btn.click(save_script, [job, title, table], info)
         scene.change(scene_view, [job, scene], view)
         gallery.select(pick_image, [job, scene, paths], [*view, info])
