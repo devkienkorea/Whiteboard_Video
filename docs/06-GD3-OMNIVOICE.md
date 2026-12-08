@@ -3,9 +3,9 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd3-omnivoice` · `/Users/hbm/Claude/Projects/whiteboard-video-gd3` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 1 Codex: lập plan ở mục 2 rồi triển khai.
-- SHA gốc · `ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`.
-- Việc tiếp theo · Codex plan + code, Claude review và đo trên M1.
+- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai và kiểm sandbox. Claude giữ lượt review và đo M1.
+- SHA gốc · `ba9e4a1435a2d8710dbb0ec61fbb0ece0ff516ec`, xác nhận bằng `git rev-parse 819f182^`. SHA đầy đủ trong brief (`ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`) không có trong repo.
+- Việc tiếp theo · Claude review SHA code `5cf9f638fc853004beb45c22c300f36b3b448b0e`, hoàn tất trọng số, chạy mục 4 và ghi NT-4/NT-5.
 
 ## 1. Yêu cầu
 
@@ -17,7 +17,7 @@
 
 ### Môi trường Claude đã chuẩn bị (2026-12-08)
 
-- Venv riêng `models/omnivoice/.venv` (Python 3.11, `torch==2.8.0`, `torchaudio==2.8.0`, `omnivoice==0.2.1` từ PyPI). Trọng số `k2-fsa/OmniVoice` tải về `models/omnivoice/weights`. `models/` không commit; worktree có symlink tạm `models -> ../whiteboard-video/models`.
+- Venv riêng `models/omnivoice/.venv` (Python 3.11, `torch==2.8.0`, `torchaudio==2.8.0`, `omnivoice==0.2.1` từ PyPI). Trọng số `k2-fsa/OmniVoice` đặt tại `models/omnivoice/weights`. Lượt 1 thấy hai tệp `model.safetensors` còn tải dở, xem mục 4. `models/` không commit; worktree có symlink tạm `models -> ../whiteboard-video/models`.
 - Mã nguồn gói đọc được tại `models/omnivoice/.venv/lib/python3.11/site-packages/omnivoice/`. Xem API clone (`ref_audio`, `ref_text`, prompt giọng tái dùng được), sample rate ra, backend MPS.
 - Sandbox Codex không có mạng và không có Metal. Codex không chạy model; pytest không nạp model. Claude chạy mọi bước nặng trên M1 và ghi số đo vào hồ sơ.
 - **Chưa có giọng mẫu thật** trong `assets/voices/` (hồ sơ 02 mục 5). Để không chặn việc code và đo, Claude dùng giọng mẫu tạm do engine sẵn có đọc (10 giây, sạch) ở job thử. Kết luận cuối về chất lượng clone chờ người dùng thu giọng; số đo tốc độ/RAM dùng được vì chỉ phụ thuộc độ dài mẫu.
@@ -42,7 +42,7 @@ Codex viết bảng NT-# đầy đủ ở mục 2, commit local trên nhánh nà
 
 ## 2. Kế hoạch
 
-- Giữ phạm vi local theo hồ sơ 02. Dùng đường TTS mức job trong `scene.build_voices`. `pipeline/tts.py` gọi một worker qua JSON stdin, trả kết quả JSON qua file riêng và ghép đoạn theo rate từ WAV. Worker xử lý độc lập từng đoạn, dùng một model cho mọi giọng của job. Cảnh lỗi không được đóng dấu, WAV của các cảnh thành công được giữ để chạy tiếp.
+- Giữ phạm vi local theo hồ sơ 02. Dùng đường TTS mức job trong `scene.build_voices`. `pipeline/tts.py` gọi một worker qua JSON stdin, trả kết quả JSON qua file riêng và ghép đoạn theo rate từ WAV. Worker xử lý độc lập từng đoạn, dùng một model cho mọi giọng của job. Cảnh lỗi không được đóng dấu, các cảnh thành công vẫn được dựng. Final cần đủ cảnh.
 - `tools/omnivoice_worker.py` dùng API 0.2.1 `create_voice_clone_prompt` và `VoiceClonePrompt.save/load`. Giọng mẫu cần file âm thanh và transcript UTF-8 cùng tên đuôi `.txt`. Cache prompt trong `jobs/.omnivoice-prompts/`, khoá theo SHA-256 âm thanh, transcript, model/phiên bản và cấu hình tiền xử lý. Dùng MPS khi có, CPU khi MPS không khả dụng hoặc khi chọn `OMNIVOICE_DEVICE=cpu`. Tokenizer trên CPU khi model chạy MPS theo upstream. Worker lấy `model.sampling_rate`.
 - `pipeline/validity.py` lưu nhận diện model/phiên bản, hash mẫu, transcript, chuỗi gửi và cấu hình sinh. `make_video.py` kiểm dependency trước viết kịch bản/sinh ảnh; batch dùng cùng luồng CLI, UI thêm lựa chọn giọng mẫu. Chuỗi thử ban đầu là lời gốc, `normalize_text=False` như mặc định upstream. Claude kiểm chuỗi và WAV trên M1 trước khi chốt cách đọc. Căn và trả mốc về lời gốc qua GĐ2.
 - `tools/gd3_bench.py` đo một lô 10 cảnh khoảng 30 từ; `tools/gd2_asr.py` dùng lại fixture để ghi chuỗi gửi và báo cáo Whisper riêng cho OmniVoice. `tests/test_omnivoice.py` giả lập worker và kiểm tích hợp, không nạp model.
@@ -62,6 +62,89 @@ Không có thay đổi phạm vi cần người dùng quyết định ở lượ
 Người dùng giao làm luôn (mục 1). Claude review plan cùng code.
 
 ## 4. Các lượt
+
+### Lượt 1 · Codex triển khai · 2026-12-08
+
+- SHA plan `01e5ad5c912cb529b409f8824f61c7f70de5b31c`. SHA code đã kiểm `5cf9f638fc853004beb45c22c300f36b3b448b0e`. So từ SHA brief hoặc SHA gốc ở mục 0.
+- `PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` → 123 đạt trong 3,15 giây. `git diff --check` và `git diff --cached --check` sạch. Khởi tạo Blocks Gradio offline, xác nhận dropdown engine mặc định OmniVoice và ô giọng chấp nhận đường dẫn. Kiểm cú pháp các khối lệnh M1 bằng `bash -n` và chạy `parse_import`/`validate` trên JSON mẫu. NT-1–NT-3 có bằng chứng giả lập. NT-4, NT-5 và UI trong trình duyệt chờ Claude. Sandbox không nạp OmniVoice, Whisper hoặc VieNeu.
+- Chọn bản thử đọc lời gốc đã bỏ khoảng trắng hai đầu đoạn. API upstream mặc định tắt chuẩn hoá và không công khai chuỗi phát âm nội bộ. `chuoi-doc.json` ghi đúng đầu vào từng đoạn. Đối chiếu với `asr.md` và nghe WAV các ca số/ngày/tiền trước khi chốt, đặc biệt khi Whisper viết số bằng chữ. Nếu đổi quy tắc đọc, chạy lại cùng fixture và ghi so sánh vào đây.
+- Hai file chưa có ở đường dẫn đích trong sandbox là `weights/model.safetensors` và `weights/audio_tokenizer/model.safetensors`. Có tệp tải dở trong `weights/.cache/huggingface/download/`. Claude hoàn tất tải ở bước dưới nếu chúng vẫn thiếu. Worker cần cả `ref.wav` và `ref.txt` khớp lời thực tế. Transcript đi kèm giúp chạy offline mà không nạp thêm ASR trong worker.
+
+#### Lệnh Claude chạy trên M1
+
+Chạy từ đúng worktree. Bước đầu chỉ truy cập mạng nếu trọng số còn thiếu.
+
+```bash
+cd /Users/hbm/Claude/Projects/whiteboard-video-gd3
+git status --short
+git log -3 --oneline
+if [ ! -s models/omnivoice/weights/model.safetensors ] ||
+   [ ! -s models/omnivoice/weights/audio_tokenizer/model.safetensors ]; then
+  env -u HF_HUB_OFFLINE models/omnivoice/.venv/bin/hf download k2-fsa/OmniVoice \
+    --local-dir models/omnivoice/weights
+fi
+test -s models/omnivoice/weights/model.safetensors &&
+test -s models/omnivoice/weights/audio_tokenizer/model.safetensors
+```
+
+Tạo mẫu Linh tạm khoảng 10 giây. Kiểm tra thời lượng bằng ffprobe và giữ transcript đúng lời. Benchmark chạy trước lần sinh tập câu để đo tiến trình lạnh và ghi riêng thời gian tạo hoặc nạp prompt. Nếu MPS lỗi, xem backend/lỗi rồi lặp với `OMNIVOICE_DEVICE=cpu` và dùng thư mục benchmark riêng `jobs/gd3-thu/bench-cpu`.
+
+```bash
+cd /Users/hbm/Claude/Projects/whiteboard-video-gd3
+GD3_PY=/Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+mkdir -p jobs/gd3-thu
+cat > jobs/gd3-thu/ref.txt <<'EOF'
+Buổi sáng, tôi mở cửa sổ để đón ánh nắng. Sau đó, tôi dành một chút thời gian uống nước và chuẩn bị cho một ngày làm việc mới.
+EOF
+"$GD3_PY" -m pipeline.tts @jobs/gd3-thu/ref.txt --engine say --voice Linh --out jobs/gd3-thu/ref.wav
+ffprobe -v error -show_entries format=duration -of csv=p=0 jobs/gd3-thu/ref.wav
+"$GD3_PY" -m tools.gd3_bench --voice jobs/gd3-thu/ref.wav --job jobs/gd3-thu/bench
+"$GD3_PY" -m tools.gd2_asr --tts-engine omnivoice --voice jobs/gd3-thu/ref.wav --tts-only
+cat jobs/gd3-thu/chuoi-doc.json
+"$GD3_PY" -m tools.gd2_asr --tts-engine omnivoice --voice jobs/gd3-thu/ref.wav --asr-only
+cat jobs/gd3-thu/asr.md
+```
+
+Dựng video kịch bản hai cảnh đủ trường, kiểm thông tin video và chạy lại để kiểm dấu.
+
+```bash
+cat > jobs/gd3-thu/kich-ban.json <<'EOF'
+{
+  "title": "Thử OmniVoice",
+  "scenes": [
+    {
+      "narration": "Đặt một ly nước trên bàn. Uống một ngụm nhỏ trước khi bắt đầu làm việc.",
+      "image_subject": "a glass of water",
+      "elements": [{"cue": "ly nước", "object": "glass of water"}],
+      "on_screen_text": "Uống nước"
+    },
+    {
+      "narration": "Mở cửa sổ để đón ánh sáng. Bạn có thể đứng dậy và hít thở nhẹ nhàng.",
+      "image_subject": "an open window",
+      "elements": [{"cue": "cửa sổ", "object": "open window"}],
+      "on_screen_text": "Đón ánh sáng"
+    }
+  ]
+}
+EOF
+"$GD3_PY" make_video.py --script jobs/gd3-thu/kich-ban.json --job jobs/gd3-video \
+  --seeds 1 --tts-engine omnivoice --voice jobs/gd3-thu/ref.wav
+ffprobe -v error -show_entries stream=codec_type,width,height,sample_rate:format=duration \
+  -of json jobs/gd3-video/final.mp4
+cp jobs/gd3-video/timings.json jobs/gd3-video/timings-lan-dau.json
+"$GD3_PY" make_video.py --script jobs/gd3-thu/kich-ban.json --job jobs/gd3-video \
+  --seeds 1 --tts-engine omnivoice --voice jobs/gd3-thu/ref.wav
+```
+
+UI dùng cổng 7862 nếu trống. Chọn job `gd3-video`, tab **Dựng cảnh**, chọn OmniVoice, điền `jobs/gd3-thu/ref.wav` vào ô giọng và bấm **Dựng các cảnh chưa xong / cũ**. Kiểm tra trạng thái có khớp dấu CLI.
+
+```bash
+lsof -iTCP:7862 -sTCP:LISTEN
+GRADIO_SERVER_PORT=7862 "$GD3_PY" ui.py --tts-engine omnivoice
+```
+
+Ghi backend, load/synth/toàn job, peak RSS, chênh swap/áp lực bộ nhớ từ `jobs/gd3-thu/bench/benchmark.json`, tỷ lệ ASR và kết quả video vào hồ sơ. Cập nhật `PROGRESS.md` và quyết định có mở hồ sơ Colab theo baseline. Chất lượng clone giọng người dùng còn chờ mẫu thật.
 
 ## 5. Lỗi review
 
