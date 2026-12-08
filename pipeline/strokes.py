@@ -18,7 +18,8 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
-EXTRACTION_VERSION = 2
+EXTRACTION_VERSION = 3
+MIN_COLOR_PART_AREA = 100
 
 # (dy, dx) — 4 hướng trước để khi dò nét ưu tiên đi thẳng, không cắt chéo
 NEIGHBORS = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
@@ -239,11 +240,55 @@ def overlap_parts(rects, color_px):
     anchors = votes.argmax(axis=1)
     support = votes.max(axis=1)
     # Bỏ đốm và phiếu sát mép quá nhỏ. Nếu hai khung cùng có phần riêng đáng kể thì giữ cách gán cũ.
-    reliable = (stats[:, cv2.CC_STAT_AREA] >= 100) & (support >= 0.05 * stats[:, cv2.CC_STAT_AREA])
+    reliable = (stats[:, cv2.CC_STAT_AREA] >= MIN_COLOR_PART_AREA) & (support >= 0.05 * stats[:, cv2.CC_STAT_AREA])
     reliable &= support >= 0.8 * votes.sum(axis=1)
     anchors[~reliable | ~np.isin(anchors, list(overlapping))] = 0
     anchors[0] = 0
     return parts, anchors
+
+
+def overlap_ink_owner(rects, ink, fill, brush, *, include_edges=False):
+    """Chủ của nét theo màu kề vùng chồng, ưu tiên nhóm vẽ trước."""
+    h, w = ink.shape
+    yy, xx = np.ogrid[:h, :w]
+    coverage = np.zeros(ink.shape, np.int32)
+    frame = np.zeros(ink.shape, np.uint16)
+    for e, (x0, y0, x1, y1) in enumerate(rects, 1):
+        inside = (xx >= x0) & (xx <= x1) & (yy >= y0) & (yy <= y1)
+        coverage += inside
+        frame[inside] = e
+    overlap = ink & (coverage > 1)
+    first = np.zeros(ink.shape, np.uint16)
+    multiple = np.zeros(ink.shape, bool)
+    if overlap.any():
+        x, y, w, h = cv2.boundingRect(overlap.astype(np.uint8))
+        margin = 3 * brush
+        roi = np.s_[max(0, y - margin):y + h + margin, max(0, x - margin):x + w + margin]
+        # Lan qua bề dày mực từ biên mảng màu, dừng ở khe giấy trắng.
+        kernel = np.ones((3, 3), np.uint8)
+        ink_roi = ink[roi].astype(np.uint8)
+        local_first = first[roi]
+        for e in np.unique(fill[fill > 0]):
+            color = remove_specks(fill == e, MIN_COLOR_PART_AREA)
+            near = cv2.dilate(color[roi].astype(np.uint8), kernel) & ink_roi
+            for _ in range(brush - 1):
+                near = cv2.dilate(near, kernel) & ink_roi
+            hit = overlap[roi] & (near > 0)
+            multiple[roi] |= hit & (local_first > 0)
+            local_first[hit & (local_first == 0)] = e
+            if include_edges:
+                # Nét skeleton có thể vắt qua mép chồng. Nối sang phần riêng
+                # ngay kề mép dọc theo mực, trong khung riêng của chủ đó.
+                edge = (coverage[roi] == 1) & (frame[roi] == e)
+                band = hit.astype(np.uint8)
+                allowed = (hit | (edge & (ink_roi > 0))).astype(np.uint8)
+                for _ in range(2 * brush):
+                    band = cv2.dilate(band, kernel) & allowed
+                # Giữ liền đoạn viền còn kề màu sau khi đã qua mép.
+                _, connected = cv2.connectedComponents(band | (edge & (near > 0)).astype(np.uint8))
+                reaches = np.unique(connected[band > 0])
+                local_first[edge & np.isin(connected, reaches)] = e
+    return first, multiple
 
 
 def keep_attached_ink(owner, ink, rects):
@@ -340,7 +385,22 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
             cv2.polylines(by_stroke, [np.array(p, np.int32)[:, ::-1].copy()], False, e, thickness=brush)
         labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, groups[owner]), 0)
         fill = np.where(anchored > 0, anchored, base_color)
-        labels += groups[fill]
+        fill = groups[fill]
+        adjacent, _ = overlap_ink_owner(rects, ink_soft, fill, brush, include_edges=True)
+        labels[adjacent > 0] = adjacent[adjacent > 0]
+        labels += fill
+        # Chia đường cọ tại chỗ đổi chủ, giữ các đoạn còn lại của nét skeleton.
+        split_paths, split_elems = [], []
+        for p, e in zip(paths, path_elem):
+            ys_, xs_ = np.array(p).T
+            owners = adjacent[ys_, xs_].copy()
+            owners[owners == 0] = e
+            cuts = np.flatnonzero(owners[1:] != owners[:-1]) + 1
+            for start, end in zip([0, *cuts], [*cuts, len(p)]):
+                if end - start >= 2:
+                    split_paths.append(p[start:end])
+                    split_elems.append(int(owners[start]))
+        paths, path_elem = split_paths, split_elems
         n_total = len(rects)
     else:
         labels, n_total = group_by_distance(ink_hard, ink_soft, nonwhite, group_px)

@@ -65,15 +65,21 @@ def split_ink_stats(ink, labels):
     return int(np.count_nonzero(counts >= 2)), int(np.maximum(counts - 1, 0).sum())
 
 
-def misplaced_color_stats(d, ink, labels, meta):
-    """Đếm mảng và pixel mang nhãn khác với phần riêng trong khung chồng."""
+def canvas_regions(d, meta):
+    """Đổi khung ảnh gốc sang toạ độ canvas đã dựng."""
     regions = meta.get("regions")
     if not regions:
-        return 0, 0
+        return []
     img = cv2.imread(str(d / "image.png"), cv2.IMREAD_UNCHANGED)
     h, w = img.shape[:2]
     _, to_canvas = strokes._fit(img, *meta["canvas"], meta["box"])
-    rects = [(*to_canvas(x0 * w, y0 * h), *to_canvas(x1 * w, y1 * h)) for x0, y0, x1, y1 in regions]
+    return [(*to_canvas(x0 * w, y0 * h), *to_canvas(x1 * w, y1 * h)) for x0, y0, x1, y1 in regions]
+
+
+def misplaced_color_stats(d, ink, labels, meta, rects):
+    """Đếm mảng và pixel mang nhãn khác với phần riêng trong khung chồng."""
+    if not rects:
+        return 0, 0
     color = cv2.imread(str(d / "color.png"))
     parts, anchors = strokes.overlap_parts(rects, strokes.content_mask(color) & (ink == 0))
     merged = {int(child): parent for child, parent in meta.get("merged_elements", {}).items()}
@@ -104,6 +110,7 @@ def main():
         ap.error("Không tìm thấy cảnh trong job")
     split_counts = []
     color_counts = []
+    outline_counts = []
     for d in dirs:
         sc = validity.read_json(d / "scene.json")
         meta = validity.read_json(d / "strokes.json")
@@ -113,7 +120,10 @@ def main():
         ink = cv2.imread(str(d / "ink.png"), cv2.IMREAD_GRAYSCALE)
         labels = cv2.imread(str(d / "labels.png"), cv2.IMREAD_UNCHANGED)
         split_counts.append((d.name, *split_ink_stats(ink, labels)))
-        color_counts.append((d.name, *misplaced_color_stats(d, ink, labels, meta)))
+        rects = canvas_regions(d, meta)
+        color_counts.append((d.name, *misplaced_color_stats(d, ink, labels, meta, rects)))
+        adjacent, multiple = strokes.overlap_ink_owner(rects, ink > 0, np.where(ink, 0, labels), meta["brush"])
+        outline_counts.append((d.name, np.count_nonzero((adjacent > 0) & ~multiple & (adjacent != labels))))
         rows = scene.cue_rows(sc, meta, words, ink, labels)
         starts = scene.cue_starts(meta, rows, validity.RENDER_LEAD)
         text = sc.get("text", "").strip()
@@ -152,6 +162,10 @@ def main():
     print("Cảnh | Mảng màu sai nhãn | Pixel màu sai nhãn")
     for name, count, pixels in color_counts:
         print(f"{name} | {count} | {pixels}")
+
+    print("Cảnh | Pixel viền sai nhãn (chỉ kề màu một vật)")
+    for name, pixels in outline_counts:
+        print(f"{name} | {pixels}")
 
 
 if __name__ == "__main__":

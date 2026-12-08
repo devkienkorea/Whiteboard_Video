@@ -65,3 +65,19 @@ def test_gop_khung_chong_lon_khi_cat_mang_mau_va_thieu_phan_rieng():
     assert meta["merged_elements"] == {2: 1}
     assert not meta["elements"][1]["strokes"]
     assert set(np.unique(labels)) == {0, 1}
+
+
+def test_vien_khung_chong_theo_mau_ke_va_khong_nhay_qua_khe_trang():
+    ink = np.zeros((35, 30), bool)
+    ink[10:15, 3:26] = True
+    ink[17, 10] = True
+    fill = np.zeros(ink.shape, np.uint16)
+    fill[:10, 3:17] = 2
+    fill[15:25, 14:26] = 1
+    rects = [(0, 0, 22, 25), (5, 0, 29, 25)]
+    owner, multiple = strokes.overlap_ink_owner(rects, ink, fill, brush=5)
+
+    assert owner[14, 6] == 2
+    assert multiple[12, 15] and owner[12, 15] == 1
+    assert owner[10, 22] == 1
+    assert owner[12, 23] == owner[17, 10] == 0

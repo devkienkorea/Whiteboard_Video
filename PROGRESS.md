@@ -6,6 +6,7 @@
 Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề karaoke + nhạc nền: `make_video.py "<chủ đề>"` → `jobs/<slug>/final.mp4` (~15 phút/video 7 cảnh trong lần kiểm trước). Tính đến 08/12, Codex và Claude đã thiết lập quy trình bàn giao theo SHA, Claude đã nạp skill và đồng bộ mục thiết lập lên trang tiến độ.
 
 ## Đã xong
+- [x] **GĐ5 · sửa R2 mở lại lần 2** (2026-12-09). Tách nét v3 gán viền khung chồng theo mảng màu kề, ưu tiên nhóm vẽ trước nếu kề cả hai. Cảnh 3 hết vệt trắng dọc viền chính trước mốc bóng đèn 3,000 s, pixel viền sai nhãn 2.533 → 0. Đã dựng và xem ảnh 6 cảnh từ mốc từ đã lưu, 153 pytest đạt.
 - [x] **GĐ5 · sửa tiếp R2 sau review** (2026-12-09). Tách nét v2 dùng phần riêng trong khung chồng để giữ trọn mảng màu và nét kề. Cảnh 4 hết mẩu tay vẽ cùng giường, cảnh 5 gộp văn phòng về người có cảnh báo mất cue riêng, cảnh 1 vẫn đủ tay và cốc. Phép đo bắt 4.021 và 51.090 pixel sai nhãn trước sửa, sau sửa cả hai về 0. 152 pytest đạt.
 - [x] **GĐ5 · sửa R2 tay và cốc vẽ cùng nhân vật** (2026-12-09). Giữ nét skeleton, trả mực của vật nhỏ nối với vật lớn về vật vẽ trước, cảnh báo khi mất lượt cue riêng. Dấu tách nét v1. Cảnh 1 giảm 3 → 2 nhãn trên mảng nối, khung 0,400 s đã có tay và cốc trước giường. 151 pytest đạt.
 - [x] **GĐ5 · sửa R1 bỏ bàn tay** (2026-12-09). Mặc định tắt tay, bỏ travel/outro, giữ chữ và nét hiện dần. Dấu dựng v4 theo `SHOW_HAND` để bản cũ dựng lại một lần. 148 pytest đạt, đo lịch từ bản ảnh mới lệch tối đa 0,213 s.
@@ -87,7 +88,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 - Bước nào đã có file thì bỏ qua → sửa `script.json` / xoá `image.png` để làm lại đúng phần đó.
 
 ## Việc tiếp theo
-- [ ] **GĐ5 · hình và nét vẽ · chờ nghiệm thu R2** (2026-12-09, `codex/gd5-hinh-net-ve`). R1 đã đóng ở lượt 4. Claude chạy khối M1 lượt 7 ở `docs/08-GD5-HINH-NET-VE.md`, xác nhận dựng lại một lần, kiểm khung cảnh 1, 2, 4, 5 và trình video cho người dùng. Chờ Claude đồng bộ trạng thái GĐ5 lên trang tiến độ.
+- [ ] **GĐ5 · hình và nét vẽ · chờ nghiệm thu R2** (2026-12-09, `codex/gd5-hinh-net-ve`). R1 đã đóng ở lượt 4. Claude chạy khối M1 lượt 9 ở `docs/08-GD5-HINH-NET-VE.md`, xác nhận dựng lại một lần, kiểm khung cả 6 cảnh (nhất là cảnh 3) và trình video cho người dùng. Chờ Claude đồng bộ trạng thái GĐ5 lên trang tiến độ.
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
 - [ ] **Kế hoạch tổng "video dùng được"** (2026-12-08, đã duyệt; GĐ0 xong ở hồ sơ 03): `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`. Chốt: không thương mại hoá → dùng được OmniVoice (CC-BY-NC); kịch bản tự dán, giữ nguyên lời; Việt + Anh + Hàn; OmniVoice local trước, Colab dự phòng. GĐ0, GĐ1 đã xong (hồ sơ 03, 04), GĐ2, GĐ3, GĐ4 đã xong (hồ sơ 05, 06, 07). Tiếp: → GĐ5 hình/vẽ → GĐ6 nghiệm thu; GĐ5 hình/vẽ song song. Mỗi GĐ thành hồ sơ `docs/NN` riêng.

@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd5-hinh-net-ve` · `/Users/hbm/Claude/Projects/whiteboard-video-gd5` (Claude tạo từ `main`). Symlink `models` trỏ về repo gốc, không commit.
-- Bước / lượt / người giữ lượt · Lượt 7 Codex đã sửa R2 mở lại ở lượt 6. Bàn giao Claude nghiệm thu trên M1.
+- Bước / lượt / người giữ lượt · Lượt 9 Codex đã sửa R2 mở lại lần 2 ở lượt 8. Bàn giao Claude nghiệm thu trên M1.
 - SHA gốc · `0189767f965e5dda3067e995b2a364bc6ae88749` (`main` sau GĐ4).
 - SHA brief · `8596da61fd46a00e335b8892954745f78009e963`.
-- Việc tiếp theo · Claude chạy khối M1 lượt 7 ở mục 4, xác nhận dấu tách nét v2, xem cảnh 1, 2, 4, 5 và trình video cho người dùng.
+- Việc tiếp theo · Claude chạy khối M1 lượt 9 ở mục 4, xác nhận dấu tách nét v3, xem khung cả 6 cảnh (nhất là viền não ở cảnh 3) và trình video cho người dùng.
 
 ## 1. Yêu cầu
 
@@ -414,12 +414,106 @@ Mở `scene_*_truoc_cham_*.png` để xem khung ngay trước lượt vẽ riên
 - Claude xem khung cảnh 1, 3, 4, 5, 6: cảnh 3 còn thiếu viền não khi bóng đèn bắt đầu. R2 mở lại lần 2.
 - Yêu cầu lượt 9: nét viền nằm trong vùng chồng giữa hai khung, kề mảng màu của vật A và không kề mảng màu của vật B, phải thuộc A (áp cho mọi nét trong vùng chồng, không chỉ mảng đổi nhãn). Nét kề cả hai thì theo vật vẽ trước. Thêm phép đo: số pixel nét viền thuộc vật B mà chỉ kề mảng màu của vật A (theo cảnh), phải > 0 ở cảnh 3 dữ liệu `gd5-r2b` và = 0 sau sửa. Giữ kết quả cảnh 1, 2, 4, 5, 6.
 
+### Lượt 9 · Codex sửa R2 mở lại lần 2 · 2026-12-09
+
+- SHA nhận lượt · `8d9d4f8a664d38f2c7da7c55061971a93cfa818f`. Tách nét v3 dùng nhãn màu sau khi gộp. Từ mảng màu, xét pixel mực liền theo 8 hướng trong khoảng một bề rộng cọ. Bỏ đốm màu dưới 100 px khỏi căn cứ gán viền, cùng ngưỡng diện tích đang dùng để nhận mảng đáng tin. Nếu viền kề nhiều nhóm, nhóm vẽ trước nhận viền. Các đoạn sát mép chồng được nối tiếp sang phần khung riêng khi cả màu và khung cùng chỉ một chủ. Đường skeleton chia đoạn tại chỗ đổi chủ.
+- Đo viền sai nhãn trong phần khung giao nhau, chỉ tính pixel kề màu của một nhóm. Giữ phép đo mảng mực, nhãn vượt quá một, mảng/pixel màu và mốc chạm.
+
+| Cảnh | Pixel viền sai nhãn | Mảng / pixel màu sai nhãn | Mảng mực bị chia / nhãn vượt quá một | Mốc chạm vật 2 (s) |
+| --- | ---: | ---: | ---: | --- |
+| 1 | 185 → 0 | 0 / 0 → 0 / 0 | 1 / 1 → 1 / 1 | 0,433 → 0,433 |
+| 2 | 0 → 0 | 0 / 0 → 0 / 0 | 1 / 1 → 1 / 1 | 1,033 → 1,033 |
+| 3 | 2.533 → 0 | 0 / 0 → 0 / 0 | 1 / 1 → 1 / 1 | 3,000 → 3,000 |
+| 4 | 1.737 → 0 | 0 / 0 → 0 / 0 | 1 / 1 → 1 / 1 | 3,067 → 3,067 |
+| 5 | 0 → 0 | 0 / 0 → 0 / 0 | 0 / 0 → 0 / 0 | Gộp vào nhóm 1 ở 0,667 cả hai lần |
+| 6 | 0 → 0 | 0 / 0 → 0 / 0 | 1 / 1 → 1 / 1 | 1,567 → 1,567 |
+
+- Xem trước/sau và preview của từng cảnh tại `/private/var/folders/ts/hy26t2rj62q9f1ltzjd56dfr0000gn/T/gd5-r2c.Lka5PS/doi-chieu.png`. Lưới `s3.png` và bản phóng `brain89.png` cho thấy ở 2,967 s viền chính bên phải của não đã liền, trước khi bóng đèn bắt đầu ở 3,000 s. Viền chung phía bóng đèn hoàn tất theo lượt bóng đèn. Cảnh 1 vẫn đủ tay/cốc, cảnh 4 vẫn vẽ giường trước người và đoạn viền áo sát giường đi cùng người, cảnh 5 giữ cảnh báo gộp văn phòng. Cảnh 2, 5, 6 có ảnh nhãn, mực, màu và preview trùng bản lượt 7. Cả 11 vật có lượt riêng lệch tối đa 0,213 s.
+- Bản sao trong TMPDIR dựng cả 6 cảnh và final trong 15,37 s, chạy lần hai 0,038 s, render 0 s và giữ nguyên inode, mtime và kích thước file dựng/dấu. Kiểm sandbox dùng `words.json` đã lưu, worker trong cùng tiến trình và libx264. Bản nguồn giữ nguyên. Claude chạy lệnh M1 bên dưới để xác nhận luồng CLI chuẩn.
+- Pytest offline 153 đạt, gồm hồi quy viền kề màu ở khung chồng. `git diff --check` sạch.
+
+#### Lệnh M1 lượt 9
+
+<!-- gd5-r2c-m1 -->
+```bash
+set -euo pipefail
+root=/Users/hbm/Claude/Projects/whiteboard-video
+cd /Users/hbm/Claude/Projects/whiteboard-video-gd5
+py="$root/.venv/bin/python"
+src="$root/jobs/gd5-r2b.ZxDm6Y/anh-moi"
+out="$(mktemp -d "$root/jobs/gd5-r2c.XXXXXX")"
+job="$out/anh-moi"
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+git rev-parse HEAD
+/bin/cp -Rp "$src" "$job"
+files=("$job"/scene_*/scene.mp4 "$job"/scene_*/build.json "$job"/scene_*/strokes.json "$job/final.mp4" "$job/final.json")
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-truoc.txt"
+"$py" tools/gd5_moc_cham.py "$src" --frames "$out/khung-truoc" | tee "$out/moc-truoc.txt"
+
+"$py" make_video.py "GD5 R2 lượt 9" --job "$job" 2>&1 | tee "$out/dung.log"
+cp "$job/timings.json" "$out/timings-dung.json"
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-dung.txt"
+awk 'NR==FNR {old[FNR]=$0; next} $0==old[FNR] {print "Chưa đổi:", $0; bad=1} END {exit bad}' \
+  "$out/stat-truoc.txt" "$out/stat-dung.txt"
+for d in "$job"/scene_*; do
+  cmp "$src/${d##*/}/image.png" "$d/image.png"
+  cmp "$src/${d##*/}/regions.json" "$d/regions.json"
+done
+
+{ time "$py" make_video.py "GD5 R2 lượt 9" --job "$job"; } 2>&1 | tee "$out/chay-lai.log"
+cp "$job/timings.json" "$out/timings-chay-lai.json"
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-chay-lai.txt"
+diff -u "$out/stat-dung.txt" "$out/stat-chay-lai.txt"
+"$py" - "$out" "$job" <<'PYM1'
+import json
+import sys
+from pathlib import Path
+from pipeline.strokes import EXTRACTION_VERSION
+
+out, job = map(Path, sys.argv[1:])
+first = json.loads((out / "timings-dung.json").read_text())
+again = json.loads((out / "timings-chay-lai.json").read_text())
+marks = list(job.glob("scene_*/build.json"))
+assert len(first["scenes"]) == len(again["scenes"]) == len(marks) == 6
+assert first["steps"]["render"] > 0 and again["steps"]["render"] == 0
+assert all(row["render"]["reason"] == "Cảnh thiếu hoặc cũ" for row in first["scenes"].values())
+assert all(row["render"]["reason"] == "Cảnh hợp lệ" for row in again["scenes"].values())
+assert again["final"]["reason"] == "Final hợp lệ" and again["seconds"] <= 60
+for name in ("scene_01", "scene_05"):
+    assert any("đã gộp" in msg for msg in first["scenes"][name]["render"]["warnings"]), name
+for mark in marks:
+    inputs = json.loads(mark.read_text())["inputs"]
+    meta = json.loads(mark.with_name("strokes.json").read_text())
+    assert inputs["strokes_version"] == meta["extraction_version"] == EXTRACTION_VERSION, mark
+PYM1
+
+"$py" tools/gd5_moc_cham.py "$job" --frames "$out/khung-sau" | tee "$out/moc-sau.txt"
+if grep -n 'LỖI L[13]' "$out/moc-sau.txt"; then
+  exit 1
+fi
+grep -nE 'coffee cup.*GỘP|office.*GỘP' "$out/moc-sau.txt"
+for d in "$job"/scene_*; do
+  cp "$d/preview.png" "$out/khung-sau/${d##*/}_preview.png"
+done
+awk -F ' [|] ' '/^Cảnh [|] Pixel viền sai nhãn/ {table=1; next}
+  table && $1=="scene_03" && $2>0 {ok=1} END {exit !ok}' "$out/moc-truoc.txt"
+awk -F ' [|] ' '/^Cảnh [|] Pixel viền sai nhãn/ {table=1; next}
+  table && /^scene_/ {n++; if ($2!=0) bad=1} END {exit (n!=6 || bad)}' "$out/moc-sau.txt"
+for n in 87 89 93 96 108; do
+  ffmpeg -v error -y -i "$job/scene_03/scene.mp4" -vf "select=eq(n\,$n)" -frames:v 1 \
+    "$out/khung-sau/scene_03_khung_$n.png"
+done
+printf 'Video: %s\nBằng chứng: %s\n' "$job/final.mp4" "$out"
+```
+
+Xem preview và khung `*_truoc_cham_2.png` của các cảnh có lượt riêng. Cảnh 5 dùng `*_gop_truoc_cue_2.png`. Năm khung cảnh 3 lần lượt ở 2,900 / 2,967 / 3,100 / 3,200 / 3,600 s.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Lỗi và bằng chứng | Trạng thái |
 |---|---|---|---|---|
 | R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | ĐÓNG (Claude 2026-12-09: M1 `jobs/gd5-bo-tay.L3nzZi`, không còn tay, nét và chữ hiện dần, 13 vật thể lệch ≤ 0,213 s, chạy lại 0,629 s không render; người dùng không phản đối bỏ tay) |
-| R2 | CHẶN (người dùng) | `pipeline/strokes.py` (chia nét theo khung, "khung nhỏ thắng khi chồng"), `pipeline/render.py` | Người dùng xem bản bỏ tay: "vẽ xong 1 nhân vật rồi mới được vẽ nhân vật khác, ngay ở giây thứ 2, đang vẽ dở 1 người cầm ly cafe mà k vẽ hết nên người k có tay và k có cafe, vẽ xong cái giường r mới vẽ lại tới tay người". Claude xem khung cảnh 1 ở 1,0/2,0 s: người thiếu cẳng tay và bàn tay vì các nét đó nằm trong khung `coffee cup` (khung nhỏ nằm trong khung người) nên thuộc vật thể 3, chỉ hiện ở 2,67 s sau khi vẽ giường. Cần: vật thể đang vẽ phải trọn vẹn trước khi sang vật thể khác — phần cơ thể nhân vật (tay, chân, đầu) không bị tách sang vật thể sau. Codex chọn cách (ví dụ: khung lồng trong khung của vật vẽ trước thì nét/mảng mực nối liền với phần ngoài khung thuộc vật lớn, chỉ phần tách rời mới thuộc vật nhỏ; hoặc gộp vật nhỏ vào vật lớn và cảnh báo như L3 khi không tách được). Ghi lý do và tác động lên mốc cue của vật nhỏ. Thêm phép đo khách quan vào `tools/gd5_moc_cham.py`: số mảng mực liền bị chia cho ≥ 2 vật thể (hoặc tương đương) theo cảnh, để Claude đo trước/sau trên 6 cảnh. Lưu ý PROGRESS: nới khung 2% từng làm tệ hơn; chia theo cả nét skeleton là quyết định cũ — nếu đổi phải giữ test cũ hoặc ghi lý do. Phiên bản tách nét phải vào dấu để `strokes.json` tạo lại. | ĐÃ SỬA (lượt 5). Khung 0,400 s có bàn tay và cốc trước giường. Mảng chung cảnh 1 giảm từ 3 xuống 2 nhãn. Có cảnh báo gộp và dấu tách nét v1. Pytest 151 đạt. Chờ Claude nghiệm thu M1. **MỞ LẠI (Claude 2026-12-09, SHA `df9ff2b`)**: M1 `jobs/gd5-r2.dcZoih` — cảnh 1 đạt (0,42 s người đủ tay cầm cốc, cốc gộp vào người). Cảnh 5 vẫn lỗi: khung `office` (bàn + bảng) chồng lên chân người nên chân/quần xanh thuộc vật 2; ở 1,5 s và 2,5 s người thiếu chân, 3,5 s mới đủ; ngược lại khung bảng trắng hiện cùng người từ 1,5 s. Cảnh 4: một mẩu cánh tay/da người hiện cùng giường ở 1,6–3,05 s trước khi vẽ người. Lưới khung `jobs/gd5-r2.dcZoih/khung-claude-r2.png` (hàng: cảnh 1, 2, 4, 5). Quy tắc lượt 5 chỉ bắt khung con nhỏ hơn 1/4 khung cha nên không áp dụng cho cảnh 4, 5. Phép đo "mảng mực bị chia" không phát hiện lỗi này (cả 6 cảnh = 1 trước và sau). **ĐÃ SỬA (lượt 7)**: tách nét v2. Cảnh 4 giữ giường riêng, mảng màu sai nhãn 2 → 0 (4.021 px → 0), khung 3,033 s hết mẩu tay/áo. Cảnh 5 gộp văn phòng về người và báo mất cue riêng, mảng màu sai nhãn 1 → 0 (51.090 px → 0). Cảnh 1 giữ đủ tay và cốc ở 0,400 s. 152 pytest đạt. Chờ Claude kiểm M1 theo mục 4. **MỞ LẠI lần 2 (Claude 2026-12-09, SHA `28db759`)**: M1 `jobs/gd5-r2b.ZxDm6Y` — cảnh 1, 2, 4, 5, 6 đạt (cảnh 5 gộp người + văn phòng, có cảnh báo). Cảnh 3 còn: viền phải của `brain icon` nằm trong khung `light bulb` nên thuộc vật 2; ở 2,95 s và 3,1 s não đã tô màu nhưng thiếu viền phải (vệt trắng), chỉ đủ khi vẽ bóng đèn. Ảnh `jobs/gd5-r2b.ZxDm6Y/s3z.png`, lưới `r2b.png`. Phép đo mảng màu không bắt được vì lỗi nằm ở nét viền, không ở mảng màu. |
+| R2 | CHẶN (người dùng) | `pipeline/strokes.py` (chia nét theo khung, "khung nhỏ thắng khi chồng"), `pipeline/render.py` | Người dùng xem bản bỏ tay: "vẽ xong 1 nhân vật rồi mới được vẽ nhân vật khác, ngay ở giây thứ 2, đang vẽ dở 1 người cầm ly cafe mà k vẽ hết nên người k có tay và k có cafe, vẽ xong cái giường r mới vẽ lại tới tay người". Claude xem khung cảnh 1 ở 1,0/2,0 s: người thiếu cẳng tay và bàn tay vì các nét đó nằm trong khung `coffee cup` (khung nhỏ nằm trong khung người) nên thuộc vật thể 3, chỉ hiện ở 2,67 s sau khi vẽ giường. Cần: vật thể đang vẽ phải trọn vẹn trước khi sang vật thể khác — phần cơ thể nhân vật (tay, chân, đầu) không bị tách sang vật thể sau. Codex chọn cách (ví dụ: khung lồng trong khung của vật vẽ trước thì nét/mảng mực nối liền với phần ngoài khung thuộc vật lớn, chỉ phần tách rời mới thuộc vật nhỏ; hoặc gộp vật nhỏ vào vật lớn và cảnh báo như L3 khi không tách được). Ghi lý do và tác động lên mốc cue của vật nhỏ. Thêm phép đo khách quan vào `tools/gd5_moc_cham.py`: số mảng mực liền bị chia cho ≥ 2 vật thể (hoặc tương đương) theo cảnh, để Claude đo trước/sau trên 6 cảnh. Lưu ý PROGRESS: nới khung 2% từng làm tệ hơn; chia theo cả nét skeleton là quyết định cũ — nếu đổi phải giữ test cũ hoặc ghi lý do. Phiên bản tách nét phải vào dấu để `strokes.json` tạo lại. | ĐÃ SỬA (lượt 5). Khung 0,400 s có bàn tay và cốc trước giường. Mảng chung cảnh 1 giảm từ 3 xuống 2 nhãn. Có cảnh báo gộp và dấu tách nét v1. Pytest 151 đạt. Chờ Claude nghiệm thu M1. **MỞ LẠI (Claude 2026-12-09, SHA `df9ff2b`)**: M1 `jobs/gd5-r2.dcZoih` — cảnh 1 đạt (0,42 s người đủ tay cầm cốc, cốc gộp vào người). Cảnh 5 vẫn lỗi: khung `office` (bàn + bảng) chồng lên chân người nên chân/quần xanh thuộc vật 2; ở 1,5 s và 2,5 s người thiếu chân, 3,5 s mới đủ; ngược lại khung bảng trắng hiện cùng người từ 1,5 s. Cảnh 4: một mẩu cánh tay/da người hiện cùng giường ở 1,6–3,05 s trước khi vẽ người. Lưới khung `jobs/gd5-r2.dcZoih/khung-claude-r2.png` (hàng: cảnh 1, 2, 4, 5). Quy tắc lượt 5 chỉ bắt khung con nhỏ hơn 1/4 khung cha nên không áp dụng cho cảnh 4, 5. Phép đo "mảng mực bị chia" không phát hiện lỗi này (cả 6 cảnh = 1 trước và sau). **ĐÃ SỬA (lượt 7)**: tách nét v2. Cảnh 4 giữ giường riêng, mảng màu sai nhãn 2 → 0 (4.021 px → 0), khung 3,033 s hết mẩu tay/áo. Cảnh 5 gộp văn phòng về người và báo mất cue riêng, mảng màu sai nhãn 1 → 0 (51.090 px → 0). Cảnh 1 giữ đủ tay và cốc ở 0,400 s. 152 pytest đạt. Chờ Claude kiểm M1 theo mục 4. **MỞ LẠI lần 2 (Claude 2026-12-09, SHA `28db759`)**: M1 `jobs/gd5-r2b.ZxDm6Y` — cảnh 1, 2, 4, 5, 6 đạt (cảnh 5 gộp người + văn phòng, có cảnh báo). Cảnh 3 còn: viền phải của `brain icon` nằm trong khung `light bulb` nên thuộc vật 2; ở 2,95 s và 3,1 s não đã tô màu nhưng thiếu viền phải (vệt trắng), chỉ đủ khi vẽ bóng đèn. Ảnh `jobs/gd5-r2b.ZxDm6Y/s3z.png`, lưới `r2b.png`. Phép đo mảng màu không bắt được vì lỗi nằm ở nét viền, không ở mảng màu. **ĐÃ SỬA (lượt 9)**. Tách nét v3 đưa viền chính về não trước khi bóng đèn bắt đầu. Cảnh 3: 2.533 → 0 px viền sai nhãn, mốc bóng đèn 3,000 s. Xem khung 2,967 s và bảng cả 6 cảnh ở mục 4. Pytest 153 đạt. Chờ Claude nghiệm thu M1. |
 
 ### Lượt 2 · Claude review + đo M1 · 2026-12-09
 
