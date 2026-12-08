@@ -39,22 +39,31 @@ def write_json(path, data):
         temp.unlink(missing_ok=True)
 
 
-def _stamp(media, inputs):
-    return {"version": 1, "inputs": inputs, "output_sha256": digest(media)} if media.stat().st_size else None
+def _stamp(media, inputs, segment_frames=None):
+    if not media.stat().st_size:
+        return None
+    stamp = {"version": 1, "inputs": inputs, "output_sha256": digest(media)}
+    if segment_frames is not None:
+        stamp["segment_frames"] = segment_frames
+    return stamp
 
 
 def valid(media, mark, inputs):
     saved = read_json(media.with_name(mark))
     if inputs is None or not saved or saved.get("version") != 1 or saved.get("inputs") != inputs:
         return None
+    if mark == "voice.json" and any(s["lang"] != "vi" for s in inputs.get("segments", [])):
+        frames = saved.get("segment_frames")
+        if not isinstance(frames, list) or len(frames) != len(inputs["segments"]):
+            return None
     try:
-        return saved if saved == _stamp(media, inputs) else None
+        return saved if saved == _stamp(media, inputs, saved.get("segment_frames")) else None
     except OSError:
         return None
 
 
-def publish(temp, media, mark, inputs):
-    stamp = _stamp(temp, inputs)
+def publish(temp, media, mark, inputs, *, segment_frames=None):
+    stamp = _stamp(temp, inputs, segment_frames)
     if stamp is None:
         raise ValueError(f"Sản phẩm rỗng: {temp}")
     temp.replace(media)
@@ -111,6 +120,12 @@ def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
               "objects": [e["object"] for e in els], "regions": regions(d, sc),
               "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color",
               "tts": scene_tts(saved, voice, tts_engine)}
+    if tts.HANGUL.search(sc["narration"] + sc.get("text", "")):
+        from pipeline.subtitles import KOREAN_FONT
+
+        path, index = KOREAN_FONT
+        font = Path(path)
+        render["hangul_font"] = [path, index, font.stat().st_mtime_ns if font.is_file() else None]
     if sc.get("subtitle_source") == "original":
         config["subtitle_source"] = "original"
     return config
@@ -119,9 +134,19 @@ def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
 def voice_inputs(sc):
     opts = tts.options(sc.get("tts", {}))
     engine, voice = opts["engine"], opts["voice"]
+    narration = sc["narration"]
+    has_korean = tts.HANGUL.search(narration)
+    omni = None
+    if engine == "omnivoice" or has_korean:
+        try:
+            omni = tts.omnivoice_settings(tts.korean_voice(engine, voice))
+        except (OSError, ValueError) as e:
+            if has_korean:
+                raise ValueError(f"Lời có Hangul cần OmniVoice: {e}") from e
+            raise
+    segments = tts.reading_segments(narration, engine)
     if engine == "omnivoice":
-        return {**opts, **tts.omnivoice_settings(voice), "voice": None,
-                "segments": tts.reading_segments(sc["narration"], engine)}
+        return {**opts, **omni, "voice": None, "segments": segments}
     reference = None
     package = {"vieneu": "vieneu", "piper": "piper-tts", "say": None}[engine]
     model = {"vieneu": "VieNeu-TTS-v3-Turbo/onnx_update+MOSS-Audio-Tokenizer-Nano-ONNX",
@@ -138,12 +163,18 @@ def voice_inputs(sc):
         reference = digest(tts.ROOT / voice)
     return {**opts, "voice": voice if reference is None else None, "reference_sha256": reference,
             "model": model, "release": release, "normalizer_release": normalizer_release,
-            "segments": tts.reading_segments(sc["narration"], engine)}
+            "segments": segments, **({"korean": omni} if omni is not None else {})}
 
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
     strokes = d / "strokes.json"
-    render = {"version": 1, "lead": lead}
+    render = {"version": 2, "lead": lead}  # AAC mono 48 kHz cho ghép cắt thẳng
+    if tts.HANGUL.search(sc["narration"] + sc.get("text", "")):
+        from pipeline.subtitles import KOREAN_FONT
+
+        path, index = KOREAN_FONT
+        font = Path(path)
+        render["hangul_font"] = [path, index, font.stat().st_mtime_ns if font.is_file() else None]
     if sc.get("subtitle_source") == "original":
         render["subtitle_source"] = "original"
     return {"voice": wav, "image_sha256": digest(d / sc["image"]), "narration": sc["narration"],

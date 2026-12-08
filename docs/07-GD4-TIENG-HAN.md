@@ -3,9 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd4-tieng-han` · `/Users/hbm/Claude/Projects/whiteboard-video-gd4` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Brief của Claude. Lượt tiếp theo: Codex lập plan và triển khai.
+- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai cả hai mốc. Claude nhận lượt review và đo M1.
 - SHA gốc · `0a505ff9199962b3d896e852e8c02a12fbea847d` (merge GĐ3 trên `main`).
-- Việc tiếp theo · Codex viết mục 2, triển khai, ghi lượt 1 ở mục 4 cùng các lệnh Claude cần chạy trên M1.
+- SHA brief · `4cc61d11b1c75709fa553878f1552f98d6a03a7f`. SHA bàn giao ghi trong khối bàn giao của Codex.
+- Việc tiếp theo · Claude đối chiếu diff từ SHA gốc, chạy mục 4, ghi bằng chứng và lấy quyết định nghe.
 
 ## 1. Yêu cầu
 
@@ -77,13 +78,95 @@ Codex viết bảng NT-# đầy đủ ở mục 2, commit local trên nhánh nà
 
 ## 2. Kế hoạch
 
-(Codex viết.)
+- Mốc 1 · `tts.reading_segments` giữ nguyên lời gốc và tách theo Hangul trong từng câu. Số và chữ Latin đứng ở đoạn Việt/Anh, kể cả khi dính Hangul. `OMNIVOICE_MIXED_MODE` chọn `split` (mặc định tạm), `vi` hoặc `auto` cho cảnh OmniVoice. Hai chế độ nguyên câu gửi nguyên câu trộn để giữ Hangul. `OMNIVOICE_KO_VOICE` chỉ định mẫu cho cảnh engine khác, hoặc dùng WAV clone của cảnh nếu có. Kiểm trước bước nặng và báo theo cảnh.
+- `make_video.py`, `scene.py`, `tts.py` gom mọi cảnh cần OmniVoice vào một lần gọi worker, truyền language trên từng yêu cầu. Ghép mono ở rate của cảnh, đọc rate từ WAV, ghi khoảng mẫu sau trim và lặng vào dấu đầu ra. `validity.py` nhận diện cấu hình và nội dung mẫu thực dùng.
+- `align.py` giữ đường GĐ2 cho cảnh Việt/Anh. Cảnh tách đoạn chỉ đưa phần Việt/Anh vào Whisper. Phần Hàn chia đều theo thời lượng thật. Với nguyên câu trộn, bỏ token Hàn khỏi gợi ý Whisper và chia khoảng giữa hai mốc Việt lân cận hoặc biên câu. Các mốc Hàn có `uoc_luong`. Khi một từ gốc dính hai hệ chữ, gộp mốc các phần lại để giữ token cho cue và phụ đề.
+- Mốc 2 · `subtitles.py` dùng cùng cách đo/vẽ cho cụm ký tự Hangul bằng Apple SD Gothic Neo và chữ còn lại bằng font hiện tại. `render.py` dùng chung cho on-screen. Dấu cảnh có thông tin font cho chữ Hàn. AAC cảnh cố định mono 48 kHz để cắt thẳng giữa các engine, tăng phiên bản dấu render để cảnh cũ được mã hóa lại. `script_llm.py` nhận lời, cue và chữ on-screen có Hangul. UI chuyển lựa chọn engine và giọng vào tiền kiểm khi nhập.
+- `tools/gd4_doi_chung.py` và fixture trong `tests/fixtures` phục vụ đo M1. Dùng mẫu GĐ3 cho mọi đoạn OmniVoice. Phạm vi giữ theo hồ sơ 02.
+
+| Mã | Cách kiểm | Điều kiện đạt |
+| --- | --- | --- |
+| NT-1 | Pytest tách đoạn, nhập và tiền kiểm | Giữ lời gốc, chọn đúng engine/language, lỗi theo cảnh khi thiếu môi trường hoặc mẫu |
+| NT-2 | Worker giả, WAV khác rate và dấu | Một worker cho cả job, mono đúng rate và khoảng mẫu qua trim/lặng, đổi chế độ chỉ làm lệch dấu liên quan |
+| NT-3 | Pytest align và cue | Hàn tách đoạn chia đều, nguyên câu có nội suy, token gốc và cue dùng được |
+| NT-4 | Pytest font và video M1 | Đo/vẽ chữ trộn, khung hình hiện đúng glyph và vừa lề, thử scene đổi engine và cắt thẳng |
+| NT-5 | Nghe bốn phương án trên ít nhất ba câu M1 | Kiểm đủ tiếng Hàn, âm sắc/âm lượng/nhịp ở điểm nối và người dùng chọn |
+| NT-6 | ASR M1 bộ GĐ2 cho VieNeu và OmniVoice | Mỗi engine đạt ≥90% Việt/Anh, ghi số token và kết quả từng câu |
 
 ## 3. Duyệt plan
 
 Người dùng giao làm luôn (mục 1). Claude review plan cùng code.
 
 ## 4. Các lượt
+
+### Lượt 1 · Codex · 2026-12-08
+
+- Đã triển khai cả hai mốc. Đọc bản cài OmniVoice 0.2.1 (`OmniVoice.generate`, `_resolve_language`, `lang_map.py`): `ko` hợp lệ, `None` bỏ điều kiện ngôn ngữ. Worker hiện có chuyển tham số sinh của từng đoạn thẳng vào `generate`.
+- Ghép giữ rate cảnh Việt nếu dùng engine Việt, còn cảnh chỉ OmniVoice dùng rate worker. Khoảng mẫu tính sau trim, có lặng đầu và nghỉ giữa đoạn. Đổi hệ chữ trong một câu nghỉ tối đa 60 ms. Cắt thẳng dùng AAC mono 48 kHz cho mọi cảnh.
+- `PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` → **140 đạt, 0 bỏ qua**. `git diff --check` sạch. Font `/System/Library/Fonts/AppleSDGothicNeo.ttc` có trên máy. Smoke test FFmpeg dùng WAV giả mono 24/48 kHz, karaoke chữ trộn và libx264: hai clip cùng AAC 48 kHz mono, nhánh `concat(..., transition=None)` trả `copy` và giải mã toàn bộ đầu ra thành công.
+- NT-1 đến NT-3 tự kiểm không model. NT-4 đã kiểm font bằng pytest và ghép clip giả. NT-4 video thật, NT-5, NT-6 chờ M1. Mẫu `ref.wav` và `ref.txt` ở đường dẫn yêu cầu hiện đều vắng. Claude cần khôi phục đúng cặp mẫu GĐ3 tại đó trước khi đo, hoặc xin người dùng cặp mẫu thay nếu không tìm lại được. Không có câu hỏi đổi phạm vi.
+- Chờ Claude đồng bộ tiến độ. Trạng thái GĐ4 vẫn đang làm đến khi hoàn thành đo, nghe và review.
+
+### Lệnh Claude chạy trên M1
+
+Chạy từ worktree GĐ4. Hai lệnh `test` xác nhận mẫu và transcript trước khi đo. Giữ mặc định tạm `split` khi dựng fixture. Với H4, bỏ `--tai-hien-h4` nếu đã có WAV tái hiện trực tiếp từ GĐ cũ.
+
+```bash
+cd /Users/hbm/Claude/Projects/whiteboard-video-gd4
+GD4_PY=/Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python
+GD4_REF=/Users/hbm/Claude/Projects/whiteboard-video/jobs/gd3-thu/ref.wav
+test -s "$GD4_REF" && test -s "${GD4_REF%.wav}.txt"
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+export OMNIVOICE_KO_VOICE="$GD4_REF" OMNIVOICE_MIXED_MODE=split
+"$GD4_PY" -m pytest -q -p no:cacheprovider
+git diff --check
+"$GD4_PY" -m tools.gd4_doi_chung --voice "$GD4_REF" --tai-hien-h4
+"$GD4_PY" -m tools.gd2_asr --tts-engine vieneu
+"$GD4_PY" -m tools.gd2_asr --tts-engine omnivoice --voice "$GD4_REF"
+"$GD4_PY" make_video.py --script tests/fixtures/gd4-tieng-han.json --job jobs/gd4-video --seeds 1 --tts-engine vieneu
+```
+
+Xuất khung khi từ Hàn đang hiện, rồi đổi riêng cảnh 2 sang OmniVoice. Kiểm khung chữ ở đầu cảnh và karaoke, mốc cue trong log, cùng dấu hai cảnh còn lại. Lưu video chuyển cảnh trước khi thử nhánh cắt thẳng.
+
+```bash
+"$GD4_PY" - <<'PYTHON'
+import json
+import subprocess
+from pathlib import Path
+
+job = Path("jobs/gd4-video")
+for scene in sorted(job.glob("scene_*")):
+    words = json.loads((scene / "words.json").read_text())["words"]
+    word = next(w for w in words if w.get("uoc_luong"))
+    t = (word["start"] + word["end"]) / 2
+    subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-ss", str(t),
+                    "-i", str(scene / "scene.mp4"), "-frames:v", "1", str(scene / "khung-han.png")], check=True)
+PYTHON
+"$GD4_PY" - <<'PYTHON'
+import os
+from pathlib import Path
+
+import make_video as mv
+from pipeline import validity
+
+job = Path("jobs/gd4-video")
+other = [job / f"scene_{i:02}" / "build.json" for i in (1, 3)]
+stamps = [path.read_bytes() for path in other]
+mv.build_scenes(job, [1], voice=os.environ["OMNIVOICE_KO_VOICE"], tts_engine="omnivoice")
+assert all(path.read_bytes() == stamp for path, stamp in zip(other, stamps))
+assert validity.read_json(job / "scene_02/scene.json")["tts"]["engine"] == "omnivoice"
+mv.finish(job)
+(job / "final.mp4").replace(job / "final-slideleft.mp4")
+validity.TRANSITION = None
+mv.finish(job)
+timings = validity.read_json(job / "timings.json")
+assert timings["final"]["backend"] == "copy"
+PYTHON
+ffprobe -v error -show_entries stream=codec_name,sample_rate,channels -show_entries format=duration jobs/gd4-video/final.mp4
+ffmpeg -v error -i jobs/gd4-video/final.mp4 -f null -
+```
+
+Bằng chứng cần ghi: `jobs/gd4-doi-chung/nghe.md`, hai báo cáo `jobs/gd2-thu/asr.md` và `jobs/gd3-thu/asr.md`, các `khung-han.png`, `timings.json`, hai video và kết luận NT-#. Ghi người dùng chọn phương án nào sau khi nghe. Nếu lựa chọn làm đổi phạm vi, ghi `CẦN USER` theo mục 1.
 
 ## 5. Lỗi review
 

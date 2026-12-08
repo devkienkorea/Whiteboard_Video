@@ -1,0 +1,23 @@
+{
+  "title": "Ba câu tiếng Hàn khi đi du lịch",
+  "scenes": [
+    {
+      "narration": "Khi bước vào quán café ở Seoul, hãy nói 안녕하세요! Đó là lời chào lịch sự.",
+      "image_subject": "a steaming coffee cup with a saucer",
+      "on_screen_text": "Xin chào 안녕하세요",
+      "elements": [{"cue": "안녕하세요", "object": "coffee cup"}]
+    },
+    {
+      "narration": "Bạn có thể gặp biển ghi 2026서울. Khi cần tìm ga Seoul, hãy hỏi 서울역 어디예요?",
+      "image_subject": "a railway station sign with a train pictogram",
+      "on_screen_text": "Ga Seoul 서울역",
+      "elements": [{"cue": "서울역 어디예요", "object": "railway station sign"}]
+    },
+    {
+      "narration": "Sau khi nhận vé KTX, bạn hãy nói 감사합니다, rồi cất vé vào túi nhé.",
+      "image_subject": "a paper train ticket with a barcode",
+      "on_screen_text": "Cảm ơn 감사합니다",
+      "elements": [{"cue": "감사합니다", "object": "train ticket"}]
+    }
+  ]
+}

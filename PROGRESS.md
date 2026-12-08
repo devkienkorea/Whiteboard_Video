@@ -85,6 +85,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 ## Việc tiếp theo
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
+- [ ] **GĐ4 · Việt + Anh + Hàn đang làm** (2026-12-08, `codex/gd4-tieng-han`): Codex đã triển khai tách đoạn/đọc nguyên câu, ghép mono và căn mốc Hàn ước lượng, font dự phòng trong phụ đề và chữ on-screen. 140 pytest đạt. Claude review, khôi phục cặp mẫu GĐ3, đo ASR và dựng fixture trên M1, lấy lựa chọn sau khi người dùng nghe đối chứng. Lệnh và tiêu chí ở `docs/07-GD4-TIENG-HAN.md`. Chờ Claude đồng bộ mục GĐ4 lên trang tiến độ.
 - [ ] **Kế hoạch tổng "video dùng được"** (2026-12-08, đã duyệt; GĐ0 xong ở hồ sơ 03): `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`. Chốt: không thương mại hoá → dùng được OmniVoice (CC-BY-NC); kịch bản tự dán, giữ nguyên lời; Việt + Anh + Hàn; OmniVoice local trước, Colab dự phòng. GĐ0, GĐ1 đã xong (hồ sơ 03, 04), GĐ2, GĐ3 đã xong (hồ sơ 05, 06). Tiếp: → GĐ4 tiếng Hàn → GĐ6 nghiệm thu; GĐ5 hình/vẽ song song. Mỗi GĐ thành hồ sơ `docs/NN` riêng.
 - [ ] Claude xử lý review sau push: **R2 · NÊN SỬA** — `tools/codex_handoff.py` cần kiểm tra bản ghi duyệt gắn với SHA và từ chối hồ sơ chờ duyệt. **R3 · GÓP Ý** — đồng bộ các dòng trạng thái cũ ở hồ sơ 01 và tiến độ (đã merge và push, snapshot hiện chạy `workspace-write`). Đang mở, chờ Claude sửa và Codex kiểm lại.
 - [ ] Với brief tin tức, thiết kế quy trình dựng riêng dùng footage và ảnh nguồn thật.

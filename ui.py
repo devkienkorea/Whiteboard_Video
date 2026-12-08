@@ -102,9 +102,9 @@ def new_job(topic, seconds):
     return gr.update(choices=job_names(), value=job.name)
 
 
-def import_job(raw, job):
+def import_job(raw, job, voice=None, tts_engine=None):
     try:
-        path, warnings = mv.import_script(raw, need(job) if job else None)
+        path, warnings = mv.import_script(raw, need(job) if job else None, voice=voice, tts_engine=tts_engine)
     except (OSError, ValueError) as e:
         raise gr.Error(str(e)) from e
     for warning in warnings:
@@ -280,7 +280,7 @@ def build_ui(voices, default_engine="vieneu"):
         job.change(open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view).then(
             lambda j: str(JOBS / j / "final.mp4") if j and (JOBS / j / "final.mp4").exists() else None, job, final)
         write_btn.click(new_job, [topic, seconds], job, **heavy)
-        import_btn.click(import_job, [script_json, job], job, **heavy).success(
+        import_btn.click(import_job, [script_json, job, voice, tts_engine], job, **heavy).success(
             open_job, job, [title, table, scene, info]).then(scene_view, [job, scene], view)
         save_btn.click(save_script, [job, title, table], info)
         scene.change(scene_view, [job, scene], view)

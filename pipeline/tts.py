@@ -17,6 +17,7 @@ import os
 import re
 import subprocess
 import tempfile
+import time
 import wave
 from functools import lru_cache
 from importlib.metadata import distributions
@@ -34,7 +35,7 @@ OMNIVOICE_MODEL = "k2-fsa/OmniVoice"
 # Ghi các thiết lập thực gửi worker vào dấu WAV, theo mặc định OmniVoice 0.2.1.
 # num_step 16 thay 32: nhanh gấp 2 lần, người dùng nghe chất lượng tương đương (GĐ3, 2026-12-08).
 OMNIVOICE_GENERATION = {
-    "language": "vi", "normalize_text": False, "num_step": 16, "guidance_scale": 2.0,
+    "normalize_text": False, "num_step": 16, "guidance_scale": 2.0,
     "t_shift": 0.1, "layer_penalty_factor": 5.0, "position_temperature": 5.0,
     "class_temperature": 0.0, "denoise": True, "preprocess_prompt": True,
     "postprocess_output": True, "audio_chunk_duration": 15.0, "audio_chunk_threshold": 30.0,
@@ -272,13 +273,52 @@ def omnivoice_settings(voice):
             "generation": dict(OMNIVOICE_GENERATION)}
 
 
+HANGUL = re.compile(r"[\u1100-\u11ff\u3130-\u318f\ua960-\ua97f\uac00-\ud7ff\uffa0-\uffdc]")
+
+
+def korean_voice(engine, voice):
+    """Lấy mẫu OmniVoice nếu cảnh cần đọc Hangul."""
+    if engine == "omnivoice":
+        return voice
+    return os.environ.get("OMNIVOICE_KO_VOICE") or (
+        voice if voice and Path(voice).suffix.lower() in AUDIO_EXT else None
+    )
+
+
 def reading_segments(text, engine):
-    """Mỗi đoạn ứng với một lần gọi engine, giữ cả khoảng trắng của lời gốc."""
+    """Tách câu và hệ chữ, giữ nguyên mọi ký tự trong text_goc."""
     readers = {"vieneu": _patch_vieneu, "piper": normalize, "say": normalize,
                "omnivoice": lambda part: vieneu_transcript(_patch_vieneu(part.strip()))}
-    return [{"lang": "vi", "engine": engine, "text_goc": part,
-             "text_doc": readers[engine](part)}
-            for part in re.split(r"(?<=[.!?…])(?=\s+\S)", text) if part.strip()]
+    segments = []
+    for sentence in re.split(r"(?<=[.!?…])(?=\s+\S)", text):
+        if not sentence.strip():
+            continue
+        has_korean = HANGUL.search(sentence)
+        mode = os.environ.get("OMNIVOICE_MIXED_MODE", "split") if engine == "omnivoice" and has_korean else "split"
+        if mode not in {"split", "vi", "auto"}:
+            raise ValueError("OMNIVOICE_MIXED_MODE chỉ nhận split, vi hoặc auto")
+        if mode != "split":
+            segments.append({"lang": "mixed", "engine": engine, "language": "vi" if mode == "vi" else None,
+                             "text_goc": sentence, "text_doc": sentence.strip()})
+            continue
+        parts = []
+        start = 0
+        lang = None
+        for match in re.finditer(r"\w", sentence):
+            current = "ko" if HANGUL.fullmatch(match[0]) else "vi"
+            if lang and lang != current:
+                parts.append((lang, sentence[start:match.start()]))
+                start = match.start()
+            lang = current
+        parts.append((lang or "vi", sentence[start:]))
+        for lang, part in parts:
+            reader = "omnivoice" if lang == "ko" else engine
+            segment = {"lang": lang, "engine": reader, "text_goc": part,
+                       "text_doc": part.strip() if lang == "ko" else readers[reader](part)}
+            if reader == "omnivoice":
+                segment["language"] = lang
+            segments.append(segment)
+    return segments
 
 
 @lru_cache(maxsize=1024)
@@ -300,12 +340,22 @@ def _vieneu_normalizer():
     return Normalizer(lang="vi")
 
 
-def _join_clips(out, clips, sr, pause):
+def _join_clips(out, clips, sr, pause, *, frames=None, segments=None):
     """Ghép các đoạn ở rate gốc và trả thời lượng WAV."""
     gap = np.zeros(int(pause * sr), np.float32)
     pieces = [np.zeros(int(0.15 * sr), np.float32)]
-    for clip in clips:
-        pieces += [_trim(clip), gap]
+    offset = len(pieces[0])
+    for i, clip in enumerate(clips):
+        clip = _trim(clip)
+        if frames is not None:
+            frames.append([offset, offset + len(clip)])
+        # Chỗ đổi hệ chữ trong cùng câu chỉ nghỉ ngắn.
+        next_gap = gap
+        if segments and i + 1 < len(segments):
+            if segments[i]["lang"] != segments[i + 1]["lang"] and not segments[i]["text_goc"].rstrip().endswith((".", "!", "?", "…")):
+                next_gap = gap[:int(0.06 * sr)]
+        pieces += [clip, next_gap]
+        offset += len(clip) + len(next_gap)
     audio = np.concatenate(pieces)
     audio = audio / max(1e-6, np.abs(audio).max()) * 0.9
     Path(out).parent.mkdir(parents=True, exist_ok=True)
@@ -322,26 +372,29 @@ def _run_omnivoice(request, report_path):
 
 
 def omnivoice_batch(items):
-    """Đọc một lô (WAV đích tạm, đường dẫn giọng, dấu đầu vào) trong một worker."""
+    """Đọc các đoạn OmniVoice trong một worker, sau đó đọc và ghép các đoạn còn lại."""
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(tmp)
         request = {"weights": str(OMNIVOICE / "weights"), "cache": str(ROOT / "jobs/.omnivoice-prompts"),
-                   "device": items[0][2]["device"], "references": {}, "segments": []}
+                   "device": items[0][2].get("korean", items[0][2])["device"], "references": {}, "segments": []}
         scenes = []
         for i, (out, voice, inputs) in enumerate(items):
-            prompt_key = {k: inputs[k] for k in ("model", "release", "model_files", "ref_text")}
-            prompt_key.update(sha256=inputs["reference_sha256"],
-                              preprocess_prompt=inputs["generation"]["preprocess_prompt"])
+            omni = inputs.get("korean", inputs)
+            prompt_key = {k: omni[k] for k in ("model", "release", "model_files", "ref_text")}
+            prompt_key.update(sha256=omni["reference_sha256"],
+                              preprocess_prompt=omni["generation"]["preprocess_prompt"])
             reference = {"audio": str((ROOT / voice).resolve()), "prompt_key": prompt_key}
             key = json.dumps(prompt_key, sort_keys=True)
             request["references"].setdefault(key, reference)
             parts = []
             for j, part in enumerate(inputs["segments"], 1):
+                if part["engine"] != "omnivoice":
+                    continue
                 id_ = f"{i}:{j}"
                 wav = tmp / f"{i}-{j}.wav"
                 request["segments"].append({"id": id_, "reference": key, "out": str(wav),
                                             "text": part["text_doc"], "generation": {
-                                                **inputs["generation"], "speed": inputs["speed"],
+                                                **omni["generation"], "language": part["language"], "speed": inputs["speed"],
                                             }})
                 parts.append((id_, wav))
             scenes.append(parts)
@@ -360,35 +413,61 @@ def omnivoice_batch(items):
                     raise ValueError("Lời thoại không có đoạn để đọc")
                 rows = [report["results"][id_] for id_, _ in parts]
                 result["seconds"] = sum(row["seconds"] for row in rows)
-                errors = [f"đoạn {j}: {row['error']}" for j, row in enumerate(rows, 1) if "error" in row]
+                errors = [f"đoạn {id_.split(':')[1]}: {row['error']}"
+                          for (id_, _), row in zip(parts, rows) if "error" in row]
                 if errors:
                     raise ValueError("; ".join(errors))
-                clips = []
+                segments = inputs["segments"]
+                local = [s["text_doc"] for s in segments if s["engine"] != "omnivoice"]
                 sr = report["sample_rate"]
-                for _, wav in parts:
+                local_clips = []
+                if local:
+                    start = time.perf_counter()
+                    local_clips, sr = _synth_local(inputs["engine"], local, inputs["voice_path"], inputs["speed"])
+                    result["seconds"] += time.perf_counter() - start
+                local_iter = iter(local_clips)
+                paths = iter(wav for _, wav in parts)
+                clips = []
+                for segment in segments:
+                    if segment["engine"] != "omnivoice":
+                        clips.append(next(local_iter))
+                        continue
+                    wav = next(paths)
                     with wave.open(str(wav), "rb") as f:
-                        if f.getframerate() != sr or not f.getnframes() or f.getsampwidth() != 2:
+                        if not f.getnframes() or f.getsampwidth() != 2:
                             raise ValueError(f"WAV OmniVoice không hợp lệ: {wav.name}")
                     clips.append(_read_wav(wav, sr))
-                _join_clips(out, clips, sr, inputs["pause"])
-            except (OSError, ValueError, KeyError, wave.Error, EOFError) as e:
-                result["error"] = f"OmniVoice: {e}"
+                frames = [] if any(s["lang"] != "vi" for s in segments) else None
+                _join_clips(out, clips, sr, inputs["pause"], frames=frames, segments=segments)
+                if frames is not None:
+                    result["segment_frames"] = frames
+            except Exception as e:
+                result["error"] = str(e) or type(e).__name__
         return results, report
+
+
+def _synth_local(engine, texts, voice, speed):
+    synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
+    return synth(texts, voice, speed)
 
 
 def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
     """Đọc text → WAV. Trả về thời lượng (giây)."""
     voice = voice or DEFAULT_VOICE[engine]
-    segments = reading_segments(text, engine)
-    if engine == "omnivoice":
-        inputs = {**omnivoice_settings(voice), "segments": segments, "speed": speed, "pause": pause}
-        [result], report = omnivoice_batch([(out, voice, inputs)])
+    if engine == "omnivoice" or HANGUL.search(text):
+        from pipeline import validity
+
+        inputs = validity.voice_inputs({"narration": text, "tts": {
+            "engine": engine, "voice": voice, "speed": speed, "pause": pause,
+        }})
+        ref = korean_voice(engine, voice)
+        [result], _ = omnivoice_batch([(out, ref, {**inputs, "voice_path": voice})])
         if "error" in result:
             raise ValueError(result["error"])
         with wave.open(str(out), "rb") as f:
-            return f.getnframes() / report["sample_rate"]
-    synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
-    clips, sr = synth([part["text_doc"] for part in segments], voice, speed)
+            return f.getnframes() / f.getframerate()
+    segments = reading_segments(text, engine)
+    clips, sr = _synth_local(engine, [part["text_doc"] for part in segments], voice, speed)
     return _join_clips(out, clips, sr, pause)
 
 
