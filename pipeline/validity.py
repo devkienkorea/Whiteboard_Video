@@ -94,19 +94,23 @@ def regions(d, sc):
     return None
 
 
-def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
-    saved = read_json(d / "scene.json")
+def scene_tts(saved, voice=None, tts_engine=None):
     opts = saved.get("tts", {})
     # Mặc định dùng thiết lập cảnh. Chọn engine khác thì lấy giọng mặc định của engine đó.
     if tts_engine is not None or voice is not None:
         engine = tts_engine or opts.get("engine", "vieneu")
         if voice is not None or engine != opts.get("engine", "vieneu"):
             opts = {**opts, "engine": engine, "voice": voice}
-    options = tts.options(opts)
+    return tts.options(opts)
+
+
+def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
+    saved = read_json(d / "scene.json")
     els = elements(sc)
     config = {"image": "image.png", "narration": sc["narration"], "cues": [e["cue"] for e in els],
               "objects": [e["object"] for e in els], "regions": regions(d, sc),
-              "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color", "tts": options}
+              "text": sc.get("on_screen_text", ""), "style": style or saved.get("style") or "color",
+              "tts": scene_tts(saved, voice, tts_engine)}
     if sc.get("subtitle_source") == "original":
         config["subtitle_source"] = "original"
     return config
@@ -115,6 +119,9 @@ def scene_config(d, sc, voice=None, style=None, *, tts_engine=None):
 def voice_inputs(sc):
     opts = tts.options(sc.get("tts", {}))
     engine, voice = opts["engine"], opts["voice"]
+    if engine == "omnivoice":
+        return {**opts, **tts.omnivoice_settings(voice), "voice": None,
+                "segments": tts.reading_segments(sc["narration"], engine)}
     reference = None
     package = {"vieneu": "vieneu", "piper": "piper-tts", "say": None}[engine]
     model = {"vieneu": "VieNeu-TTS-v3-Turbo/onnx_update+MOSS-Audio-Tokenizer-Nano-ONNX",

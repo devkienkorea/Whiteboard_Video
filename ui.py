@@ -27,9 +27,10 @@ def _list_voices():
 
 def voice_choices(presets, engine="vieneu"):
     """Lựa chọn giọng của engine, giọng clone lên đầu danh sách VieNeu."""
-    if engine != "vieneu":
+    if engine not in {"vieneu", "omnivoice"}:
         return [tts.DEFAULT_VOICE[engine]]
-    return [(f"🎙 {Path(p).stem} (giọng riêng)", p) for p in tts.custom_voices()] + presets
+    custom = [(f"🎙 {Path(p).stem} (giọng riêng)", p) for p in tts.custom_voices()]
+    return custom + presets if engine == "vieneu" else custom
 
 
 def job_names():
@@ -209,6 +210,13 @@ def export(job, music):
 
 
 def build_ui(voices, default_engine="vieneu"):
+    def update_voice(engine):
+        nonlocal voices
+        if engine == "vieneu" and voices is None:
+            voices = mv.isolated(_list_voices)
+        return gr.update(choices=voice_choices(voices, engine), value=tts.DEFAULT_VOICE[engine],
+                         allow_custom_value=engine == "omnivoice")
+
     with gr.Blocks(title="Whiteboard video") as demo:
         gr.Markdown("# Whiteboard video")
         with gr.Row():
@@ -250,6 +258,7 @@ def build_ui(voices, default_engine="vieneu"):
                                                      label="Engine giọng đọc")
                             voice = gr.Dropdown(voice_choices(voices, default_engine),
                                                 value=tts.DEFAULT_VOICE[default_engine],
+                                                allow_custom_value=default_engine == "omnivoice",
                                                 label="Giọng đọc (file ghi âm trong assets/voices/ = clone)")
                             this_btn = gr.Button("Dựng cảnh này", variant="primary")
                             pending_btn = gr.Button("Dựng các cảnh chưa xong / cũ")
@@ -285,16 +294,20 @@ def build_ui(voices, default_engine="vieneu"):
         job.change(cover_view, job, cover_img)
         demo.load(lambda: gr.update(choices=music_files()), None, music)
         tts_engine.change(
-            lambda engine: gr.update(choices=voice_choices(voices, engine), value=tts.DEFAULT_VOICE[engine]),
+            update_voice,
             tts_engine, voice).then(status, [job, voice, tts_engine], info)
         voice.input(status, [job, voice, tts_engine], info)
-        demo.load(lambda engine: gr.update(choices=voice_choices(voices, engine)), tts_engine, voice)
+        demo.load(update_voice, tts_engine, voice)
     return demo
 
 
-if __name__ == "__main__":
+def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tts-engine", choices=list(tts.DEFAULT_VOICE), default="vieneu")
     args = ap.parse_args()
-    voices = mv.isolated(_list_voices)
+    voices = None if args.tts_engine == "omnivoice" else mv.isolated(_list_voices)
     build_ui(voices, args.tts_engine).queue().launch(inbrowser=True, allowed_paths=[str(JOBS)])
+
+
+if __name__ == "__main__":
+    main()
