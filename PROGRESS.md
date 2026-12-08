@@ -1,11 +1,12 @@
 # Tiến độ
 
-> File này là "bộ nhớ" giữa các phiên Claude. Đầu phiên: đọc. Cuối phiên: cập nhật.
+> File này lưu tiến độ chung giữa Codex và Claude. Đầu phiên: đọc. Cuối phiên: cập nhật.
 
-## Trạng thái hiện tại (2026-10-24)
-Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề karaoke + nhạc nền: `make_video.py "<chủ đề>"` → `jobs/<slug>/final.mp4` (~15 phút/video 7 cảnh).
+## Trạng thái hiện tại (2026-12-08)
+Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề karaoke + nhạc nền: `make_video.py "<chủ đề>"` → `jobs/<slug>/final.mp4` (~15 phút/video 7 cảnh trong lần kiểm trước). Tính đến 08/12, Codex và Claude đã thiết lập quy trình bàn giao theo SHA, Claude đã nạp skill và đồng bộ mục thiết lập lên trang tiến độ.
 
 ## Đã xong
+- [x] **Thiết lập bàn giao Codex–Claude theo Simdesk** (2026-12-08). Hai agent dùng chung `AGENTS.md` và skill `plan-implement-review`. Mỗi việc theo quy trình có hồ sơ kế hoạch, lượt sửa, lỗi review và bằng chứng nghiệm thu theo SHA. Claude đã đồng bộ lên trang tiến độ (document `codex-claude-handoff`, phiên bản 1). Sau review, ghi đúng bộ tool `claude-artifacts` và làm rõ quyền commit local theo lượt.
 - [x] Tách nét lineart → `strokes.json` (`pipeline/strokes.py`)
 - [x] Render bàn tay vẽ + tô màu → MP4 1080x1920 (`pipeline/render.py`)
 - [x] TTS tiếng Việt offline: VieNeu v3 Turbo (mặc định), Piper, macOS Linh (`pipeline/tts.py`)
