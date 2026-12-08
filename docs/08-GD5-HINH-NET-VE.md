@@ -216,11 +216,18 @@ fi
 printf 'Video: %s\nBằng chứng: %s\n' "$job/final.mp4" "$out"
 ```
 
+### Lượt 4 · Claude kiểm R1 · 2026-12-09
+
+- SHA đã kiểm · `280c7f96b8b062bf20952e883b2069ae6149ba9b`. Khối M1 lượt 3 chạy đạt (`jobs/gd5-bo-tay.L3nzZi/`): dựng lại 6 cảnh một lần (25 s), chạy lại 0,629 s, stat không đổi, dấu render v4 `show_hand: false`, bảng đo không có LỖI. Lệnh `rg` không có trên máy nên bước kiểm `LỖI L[13]` bị bỏ qua; Claude kiểm bằng `grep -c LỖI` = 0.
+- Khung cảnh 1 và 3: không tay, nét và chữ hiện dần, khung cuối đủ hình. R1 đóng.
+- Người dùng xem video và mở R2 (mục 5).
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Lỗi và bằng chứng | Trạng thái |
 |---|---|---|---|---|
-| R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | ĐÃ SỬA (lượt 3). Pytest kiểm không tạo/ghép tay, chữ và nét hiện dần, khung cuối đủ, bật lại tay đổi dấu cảnh. Đo lịch 13 vật lệch tối đa 0,213 s. Chờ Claude dựng M1 và đóng. |
+| R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | ĐÓNG (Claude 2026-12-09: M1 `jobs/gd5-bo-tay.L3nzZi`, không còn tay, nét và chữ hiện dần, 13 vật thể lệch ≤ 0,213 s, chạy lại 0,629 s không render; người dùng không phản đối bỏ tay) |
+| R2 | CHẶN (người dùng) | `pipeline/strokes.py` (chia nét theo khung, "khung nhỏ thắng khi chồng"), `pipeline/render.py` | Người dùng xem bản bỏ tay: "vẽ xong 1 nhân vật rồi mới được vẽ nhân vật khác, ngay ở giây thứ 2, đang vẽ dở 1 người cầm ly cafe mà k vẽ hết nên người k có tay và k có cafe, vẽ xong cái giường r mới vẽ lại tới tay người". Claude xem khung cảnh 1 ở 1,0/2,0 s: người thiếu cẳng tay và bàn tay vì các nét đó nằm trong khung `coffee cup` (khung nhỏ nằm trong khung người) nên thuộc vật thể 3, chỉ hiện ở 2,67 s sau khi vẽ giường. Cần: vật thể đang vẽ phải trọn vẹn trước khi sang vật thể khác — phần cơ thể nhân vật (tay, chân, đầu) không bị tách sang vật thể sau. Codex chọn cách (ví dụ: khung lồng trong khung của vật vẽ trước thì nét/mảng mực nối liền với phần ngoài khung thuộc vật lớn, chỉ phần tách rời mới thuộc vật nhỏ; hoặc gộp vật nhỏ vào vật lớn và cảnh báo như L3 khi không tách được). Ghi lý do và tác động lên mốc cue của vật nhỏ. Thêm phép đo khách quan vào `tools/gd5_moc_cham.py`: số mảng mực liền bị chia cho ≥ 2 vật thể (hoặc tương đương) theo cảnh, để Claude đo trước/sau trên 6 cảnh. Lưu ý PROGRESS: nới khung 2% từng làm tệ hơn; chia theo cả nét skeleton là quyết định cũ — nếu đổi phải giữ test cũ hoặc ghi lý do. Phiên bản tách nét phải vào dấu để `strokes.json` tạo lại. | MỞ |
 
 ### Lượt 2 · Claude review + đo M1 · 2026-12-09
 
