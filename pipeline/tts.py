@@ -3,6 +3,7 @@
 Engine:
   vieneu VieNeu-TTS v3 Turbo (mặc định): tự nhiên, 48kHz, 25 giọng 3 miền, chạy ONNX trên CPU.
          Clone giọng riêng: bỏ 1 file ghi âm sạch 5–15s vào assets/voices/, dùng --voice assets/voices/ten.wav
+  omnivoice clone offline qua venv riêng, cần file giọng mẫu và transcript cùng tên
   piper  giọng Piper (models/piper/<voice>.onnx), nhanh, nhẹ, hơi đều đều
   say    giọng "Linh" có sẵn trong macOS, không cần tải gì
 
@@ -10,11 +11,15 @@ Chạy: python -m pipeline.tts "Xin chào các bạn" --out jobs/demo/voice.wav 
       python -m pipeline.tts --list-voices
 """
 import argparse
+import hashlib
+import json
+import os
 import re
 import subprocess
 import tempfile
 import wave
 from functools import lru_cache
+from importlib.metadata import distributions
 from pathlib import Path
 
 import numpy as np
@@ -24,9 +29,20 @@ ROOT = Path(__file__).resolve().parent.parent
 MODELS = ROOT / "models" / "piper"
 VIENEU_ONNX = ROOT / "models" / "vieneu" / "onnx_update"
 VIENEU_CODEC = ROOT / "models" / "moss-codec"
+OMNIVOICE = ROOT / "models" / "omnivoice"
+OMNIVOICE_MODEL = "k2-fsa/OmniVoice"
+# Ghi các thiết lập thực gửi worker vào dấu WAV, theo mặc định OmniVoice 0.2.1.
+# num_step 16 thay 32: nhanh gấp 2 lần, người dùng nghe chất lượng tương đương (GĐ3, 2026-12-08).
+OMNIVOICE_GENERATION = {
+    "language": "vi", "normalize_text": False, "num_step": 16, "guidance_scale": 2.0,
+    "t_shift": 0.1, "layer_penalty_factor": 5.0, "position_temperature": 5.0,
+    "class_temperature": 0.0, "denoise": True, "preprocess_prompt": True,
+    "postprocess_output": True, "audio_chunk_duration": 15.0, "audio_chunk_threshold": 30.0,
+    "pad_duration": 0.1, "fade_duration": 0.1,
+}
 VOICES = ROOT / "assets" / "voices"  # file ghi âm giọng riêng để clone
 AUDIO_EXT = {".wav", ".mp3", ".m4a", ".flac", ".ogg"}
-DEFAULT_VOICE = {"vieneu": "Ngọc Huyền", "piper": "vi_VN-vais1000-medium", "say": "Linh"}
+DEFAULT_VOICE = {"vieneu": "Ngọc Huyền", "piper": "vi_VN-vais1000-medium", "say": "Linh", "omnivoice": None}
 
 DIGITS = ["không", "một", "hai", "ba", "bốn", "năm", "sáu", "bảy", "tám", "chín"]
 UNITS = [(10**9, "tỷ"), (10**6, "triệu"), (1000, "nghìn")]
@@ -218,10 +234,50 @@ def _patch_vieneu(text):
     return re.sub(r"\bQ([1-4])/(\d{4})\b", r"quý \1 năm \2", text, flags=re.I)
 
 
+def omnivoice_settings(voice):
+    """Kiểm môi trường local và lấy thông tin cần để nhận diện WAV."""
+    venv = OMNIVOICE / ".venv"
+    if not os.access(venv / "bin/python", os.X_OK):
+        raise FileNotFoundError(f"Thiếu Python trong venv OmniVoice: {venv / 'bin/python'}")
+    release = next((d.version for d in distributions(
+        name="omnivoice", path=list((venv / "lib").glob("python*/site-packages"))
+    )), None)
+    if release is None:
+        raise FileNotFoundError(f"Chưa cài gói OmniVoice trong venv: {venv}")
+    weights = OMNIVOICE / "weights"
+    model_files = {}
+    for name in ("config.json", "tokenizer.json", "tokenizer_config.json", "model.safetensors",
+                 "audio_tokenizer/config.json", "audio_tokenizer/preprocessor_config.json",
+                 "audio_tokenizer/model.safetensors"):
+        path = weights / name
+        if not path.is_file() or not (stat := path.stat()).st_size:
+            raise FileNotFoundError(f"Thiếu trọng số hoặc cấu hình OmniVoice: {path}")
+        model_files[name] = [stat.st_size, stat.st_mtime_ns]
+    ref = ROOT / voice if voice else None
+    if ref is None or ref.suffix.lower() not in AUDIO_EXT or not ref.is_file():
+        raise FileNotFoundError(f"Thiếu file giọng mẫu OmniVoice: {ref or 'chọn giọng mẫu hoặc truyền --voice'}")
+    try:
+        ref_text = ref.with_suffix(".txt").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeError) as e:
+        raise ValueError(f"Cần transcript UTF-8 cho giọng mẫu OmniVoice: {ref.with_suffix('.txt')}") from e
+    if not ref_text:
+        raise ValueError(f"Transcript giọng mẫu OmniVoice trống: {ref.with_suffix('.txt')}")
+    device = os.environ.get("OMNIVOICE_DEVICE", "auto")
+    if device not in {"auto", "cpu"}:
+        raise ValueError("OMNIVOICE_DEVICE chỉ nhận auto hoặc cpu")
+    with ref.open("rb") as f:
+        reference = hashlib.file_digest(f, "sha256").hexdigest()
+    return {"model": OMNIVOICE_MODEL, "release": release, "model_files": model_files,
+            "reference_sha256": reference, "ref_text": ref_text, "device": device,
+            "generation": dict(OMNIVOICE_GENERATION)}
+
+
 def reading_segments(text, engine):
     """Mỗi đoạn ứng với một lần gọi engine, giữ cả khoảng trắng của lời gốc."""
+    readers = {"vieneu": _patch_vieneu, "piper": normalize, "say": normalize,
+               "omnivoice": lambda part: vieneu_transcript(_patch_vieneu(part.strip()))}
     return [{"lang": "vi", "engine": engine, "text_goc": part,
-             "text_doc": _patch_vieneu(part) if engine == "vieneu" else normalize(part)}
+             "text_doc": readers[engine](part)}
             for part in re.split(r"(?<=[.!?…])(?=\s+\S)", text) if part.strip()]
 
 
@@ -244,12 +300,8 @@ def _vieneu_normalizer():
     return Normalizer(lang="vi")
 
 
-def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
-    """Đọc text → WAV. Trả về thời lượng (giây)."""
-    voice = voice or DEFAULT_VOICE[engine]
-    sentences = [part["text_doc"] for part in reading_segments(text, engine)]
-    synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
-    clips, sr = synth(sentences, voice, speed)
+def _join_clips(out, clips, sr, pause):
+    """Ghép các đoạn ở rate gốc và trả thời lượng WAV."""
     gap = np.zeros(int(pause * sr), np.float32)
     pieces = [np.zeros(int(0.15 * sr), np.float32)]
     for clip in clips:
@@ -259,6 +311,85 @@ def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
     Path(out).parent.mkdir(parents=True, exist_ok=True)
     _write_wav(out, audio, sr)
     return len(audio) / sr
+
+
+def _run_omnivoice(request, report_path):
+    subprocess.run(
+        [str(OMNIVOICE / ".venv/bin/python"), str(ROOT / "tools/omnivoice_worker.py"), str(report_path)],
+        input=json.dumps(request, ensure_ascii=False), text=True, encoding="utf-8", check=True,
+    )
+    return json.loads(report_path.read_text(encoding="utf-8"))
+
+
+def omnivoice_batch(items):
+    """Đọc một lô (WAV đích tạm, đường dẫn giọng, dấu đầu vào) trong một worker."""
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        request = {"weights": str(OMNIVOICE / "weights"), "cache": str(ROOT / "jobs/.omnivoice-prompts"),
+                   "device": items[0][2]["device"], "references": {}, "segments": []}
+        scenes = []
+        for i, (out, voice, inputs) in enumerate(items):
+            prompt_key = {k: inputs[k] for k in ("model", "release", "model_files", "ref_text")}
+            prompt_key.update(sha256=inputs["reference_sha256"],
+                              preprocess_prompt=inputs["generation"]["preprocess_prompt"])
+            reference = {"audio": str((ROOT / voice).resolve()), "prompt_key": prompt_key}
+            key = json.dumps(prompt_key, sort_keys=True)
+            request["references"].setdefault(key, reference)
+            parts = []
+            for j, part in enumerate(inputs["segments"], 1):
+                id_ = f"{i}:{j}"
+                wav = tmp / f"{i}-{j}.wav"
+                request["segments"].append({"id": id_, "reference": key, "out": str(wav),
+                                            "text": part["text_doc"], "generation": {
+                                                **inputs["generation"], "speed": inputs["speed"],
+                                            }})
+                parts.append((id_, wav))
+            scenes.append(parts)
+        try:
+            report = _run_omnivoice(request, tmp / "result.json")
+        except (OSError, ValueError, subprocess.SubprocessError) as e:
+            report = {"error": f"Không chạy được worker OmniVoice: {e}"}
+        results = []
+        for (out, _, inputs), parts in zip(items, scenes):
+            result = {"seconds": 0.0}
+            results.append(result)
+            try:
+                if "error" in report:
+                    raise ValueError(report["error"])
+                if not parts:
+                    raise ValueError("Lời thoại không có đoạn để đọc")
+                rows = [report["results"][id_] for id_, _ in parts]
+                result["seconds"] = sum(row["seconds"] for row in rows)
+                errors = [f"đoạn {j}: {row['error']}" for j, row in enumerate(rows, 1) if "error" in row]
+                if errors:
+                    raise ValueError("; ".join(errors))
+                clips = []
+                sr = report["sample_rate"]
+                for _, wav in parts:
+                    with wave.open(str(wav), "rb") as f:
+                        if f.getframerate() != sr or not f.getnframes() or f.getsampwidth() != 2:
+                            raise ValueError(f"WAV OmniVoice không hợp lệ: {wav.name}")
+                    clips.append(_read_wav(wav, sr))
+                _join_clips(out, clips, sr, inputs["pause"])
+            except (OSError, ValueError, KeyError, wave.Error, EOFError) as e:
+                result["error"] = f"OmniVoice: {e}"
+        return results, report
+
+
+def synthesize(text, out, engine="vieneu", voice=None, speed=1.0, pause=0.25):
+    """Đọc text → WAV. Trả về thời lượng (giây)."""
+    voice = voice or DEFAULT_VOICE[engine]
+    segments = reading_segments(text, engine)
+    if engine == "omnivoice":
+        inputs = {**omnivoice_settings(voice), "segments": segments, "speed": speed, "pause": pause}
+        [result], report = omnivoice_batch([(out, voice, inputs)])
+        if "error" in result:
+            raise ValueError(result["error"])
+        with wave.open(str(out), "rb") as f:
+            return f.getnframes() / report["sample_rate"]
+    synth = {"vieneu": _synth_vieneu, "piper": _synth_piper, "say": _synth_say}[engine]
+    clips, sr = synth([part["text_doc"] for part in segments], voice, speed)
+    return _join_clips(out, clips, sr, pause)
 
 
 def main():

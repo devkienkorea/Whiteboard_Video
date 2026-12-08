@@ -1,10 +1,10 @@
-"""Đo tập câu GĐ2 bằng VieNeu và Whisper, ghi báo cáo vào jobs/gd2-thu."""
+"""Đo tập câu GĐ2 bằng VieNeu hoặc OmniVoice và Whisper."""
 import argparse
 from difflib import SequenceMatcher
 from pathlib import Path
 
 from make_video import isolated
-from pipeline import align, scene, validity
+from pipeline import align, scene, tts, validity
 
 ROOT = Path(__file__).resolve().parents[1]
 SHORT_CASES = {"ca-13", "ca-14", "ca-15"}
@@ -50,14 +50,24 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--asr-only", action="store_true", help="đo trên WAV hợp lệ đã có")
     mode.add_argument("--tts-only", action="store_true", help="chỉ bổ sung WAV còn thiếu hoặc cũ")
+    parser.add_argument("--tts-engine", choices=("vieneu", "omnivoice"), default="vieneu")
+    parser.add_argument("--voice", help="file giọng mẫu OmniVoice, kèm transcript cùng tên")
     args = parser.parse_args()
-    job = ROOT / "jobs/gd2-thu"
+    job = ROOT / ("jobs/gd3-thu" if args.tts_engine == "omnivoice" else "jobs/gd2-thu")
+    if args.tts_engine == "omnivoice":
+        try:
+            tts.omnivoice_settings(args.voice)
+        except (OSError, ValueError) as e:
+            parser.error(str(e))
     items = []
     for i, line in enumerate((ROOT / "tests/tts_cases.txt").read_text().splitlines(), 1):
         folder = job / f"ca-{i:02}"
         folder.mkdir(parents=True, exist_ok=True)
-        sc = {"narration": line}
+        sc = {"narration": line, "tts": {"engine": args.tts_engine, "voice": args.voice}}
         items.append((folder, sc, validity.voice_inputs(sc)))
+    if args.tts_engine == "omnivoice":
+        rows = [{"ca": folder.name, "segments": inputs["segments"]} for folder, _, inputs in items]
+        validity.write_json(job / "chuoi-doc.json", {"cases": rows})
     missing = [item for item in items
                if not validity.valid(item[0] / "voice.wav", "voice.json", item[2])]
     if missing:

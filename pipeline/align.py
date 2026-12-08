@@ -130,9 +130,11 @@ def align_segments(audio, segments, out, srt=None):
             candidates = tokenize(reading)
             # Ngày đứng riêng có thể được normalizer thêm tiền tố "ngày".
             # Dùng ngữ cảnh trái nếu tiền tố đó trùng ngay từ gốc trước.
-            if (engine == "vieneu" and previous and len(candidates) > 1
+            if (engine in ("vieneu", "omnivoice") and previous and len(candidates) > 1
                     and norm_word(candidates[0]) == norm_word(previous)):
-                pair = tokenize(tts.vieneu_transcript(f"{previous} {doc}"))
+                context = (tts.vieneu_transcript(f"{previous} {doc}") if engine == "vieneu"
+                           else tts.reading_segments(f"{previous} {token}", engine)[0]["text_doc"])
+                pair = tokenize(context)
                 if pair and norm_word(pair[0]) == norm_word(previous):
                     candidates = pair[1:]
             start = len(guide)

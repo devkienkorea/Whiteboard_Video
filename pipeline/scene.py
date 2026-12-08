@@ -33,6 +33,8 @@ BOX_WITH_TEXT = (0.05, 0.22, 0.90, 0.50)  # có chữ on-screen: chữ ở 9–2
 def build_voices(items):
     """Ghi các WAV của một engine trong cùng tiến trình con, trả kết quả từng cảnh."""
     results = {}
+    if items and items[0][2]["engine"] == "omnivoice":
+        return _build_omnivoice(items)
     if items and items[0][2]["engine"] == "piper":
         items = sorted(items, key=lambda item: item[2]["voice"])
     for d, sc, inputs in items:
@@ -42,14 +44,33 @@ def build_voices(items):
             with TemporaryDirectory(dir=d) as tmp:
                 temp = Path(tmp) / "voice.wav"
                 tts.synthesize(sc["narration"], temp, **tts.options(sc.get("tts", {})))
-                wav_duration(temp)
-                if validity.voice_inputs(sc) != inputs:
-                    raise RuntimeError("Đầu vào giọng đã đổi trong lúc đọc")
-                validity.publish(temp, d / "voice.wav", "voice.json", inputs)
+                _publish_voice(temp, d, sc, inputs)
         except Exception as e:
             result["error"] = str(e) or type(e).__name__
         result["seconds"] = time.perf_counter() - start
     return results
+
+
+def _publish_voice(temp, d, sc, inputs):
+    wav_duration(temp)
+    if validity.voice_inputs(sc) != inputs:
+        raise RuntimeError("Đầu vào giọng đã đổi trong lúc đọc")
+    validity.publish(temp, d / "voice.wav", "voice.json", inputs)
+
+
+def _build_omnivoice(items):
+    """Chỉ đóng dấu các cảnh có đủ đoạn hợp lệ sau khi worker đã thoát."""
+    with TemporaryDirectory(dir=items[0][0].parent) as tmp:
+        batch = [(Path(tmp) / f"{i}.wav", tts.options(sc["tts"])["voice"], inputs)
+                 for i, (_, sc, inputs) in enumerate(items)]
+        results, _ = tts.omnivoice_batch(batch)
+        for (temp, _, _), (d, sc, inputs), result in zip(batch, items, results):
+            if "error" not in result:
+                try:
+                    _publish_voice(temp, d, sc, inputs)
+                except (OSError, ValueError, RuntimeError, wave.Error, EOFError) as e:
+                    result["error"] = str(e)
+    return {d.name: result for (d, _, _), result in zip(items, results)}
 
 
 def wav_duration(path):

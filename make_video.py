@@ -184,11 +184,23 @@ def write_script(job, topic, seconds=(45, 70)):
     isolated(_write_script, topic, seconds, str(Path(job) / "script.json"))
 
 
-def import_script(raw, job=None):
+def _check_omnivoice(job, scenes, voice, tts_engine):
+    checked = set()
+    for i in scenes:
+        saved = validity.read_json(scene_dir(job, i) / "scene.json")
+        opts = validity.scene_tts(saved, voice, tts_engine)
+        if opts["engine"] == "omnivoice" and opts["voice"] not in checked:
+            validity.tts.omnivoice_settings(opts["voice"])
+            checked.add(opts["voice"])
+
+
+def import_script(raw, job=None, *, voice=None, tts_engine=None):
     """Nhập JSON đã duyệt vào job và trả thư mục cùng cảnh báo."""
     from pipeline import script_llm
 
     script = script_llm.parse_import(raw)
+    job = Path(job) if job else ROOT / "jobs" / slugify(script["title"])
+    _check_omnivoice(job, range(len(script["scenes"])), voice, tts_engine)
     original = [sc["narration"] for sc in script["scenes"]]
     if any(key not in sc for sc in script["scenes"] for key in script_llm.OPTIONAL_FIELDS):
         filled = isolated(_fill_script, script)
@@ -207,7 +219,6 @@ def import_script(raw, job=None):
             warnings.append(f"Cảnh {i}: lời thoại có {words} từ, có thể quá dài.")
         sc["subtitle_source"] = "original"
     script["topic"] = script["title"]
-    job = Path(job) if job else ROOT / "jobs" / slugify(script["title"])
     job.mkdir(parents=True, exist_ok=True)
     validity.write_json(job / "script.json", script)
     return job, warnings
@@ -252,8 +263,8 @@ def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=Non
             finally:
                 row["check_voice_seconds"] = time.perf_counter() - start
 
-        errors = []
-        for items in voices.values():
+        errors, failed_omnivoice = [], set()
+        for engine, items in voices.items():
             start = time.perf_counter()
             results = isolated(scene.build_voices, items)
             steps["tts"] += time.perf_counter() - start
@@ -261,8 +272,11 @@ def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=Non
                 rows[name]["tts"].update(result)
                 if "error" in result:
                     errors.append(f"{name}: {result['error']}")
-        if errors:
+                    if engine == "omnivoice":
+                        failed_omnivoice.add(name)
+        if len(errors) > len(failed_omnivoice):
             raise RuntimeError("Lỗi TTS — " + "; ".join(errors))
+        configs = {d: config for d, config in configs.items() if d.name not in failed_omnivoice}
 
         locate_items = [(str(d / "image.png"), sc["objects"], str(d / "regions.json"), validity.digest(d / "image.png"))
                         for d, (_, sc) in configs.items() if all(sc["objects"]) and sc["regions"] is None]
@@ -297,8 +311,9 @@ def build_scenes(job, scenes, voice=None, style=None, *, force=False, report=Non
                 rows[name]["render"].update(result)
                 if "error" in result:
                     errors.append(f"{name}: {result['error']}")
-            if errors:
-                raise RuntimeError("Lỗi dựng — " + "; ".join(errors))
+        if errors:
+            stage = "TTS/dựng" if failed_omnivoice else "dựng"
+            raise RuntimeError(f"Lỗi {stage} — " + "; ".join(errors))
     finally:
         if standalone:
             validity.write_json(job / "timings.json", report)
@@ -355,7 +370,8 @@ def make(topic=None, seeds=2, voice=None, seconds=(45, 70), image_model="flux2-k
     steps = {"script": 0.0, "images": 0.0}
     report = {"steps": steps}
     if script_path is not None:
-        job, warnings = import_script(Path(script_path).read_text(encoding="utf-8"), job)
+        job, warnings = import_script(Path(script_path).read_text(encoding="utf-8"), job,
+                                      voice=voice, tts_engine=tts_engine)
         steps["script"] = time.perf_counter() - t_all
         for warning in warnings:
             print(f"  ! {warning}")
@@ -363,12 +379,15 @@ def make(topic=None, seeds=2, voice=None, seconds=(45, 70), image_model="flux2-k
         job = Path(job) if job else ROOT / "jobs" / slugify(topic)
     try:
         if not (job / "script.json").exists():
+            _check_omnivoice(job, range(1), voice, tts_engine)
             print("① Viết kịch bản...")
             start = time.perf_counter()
             write_script(job, topic, seconds)
             steps["script"] = time.perf_counter() - start
         script = load_script(job)
         n = len(script["scenes"])
+        if script_path is None:
+            _check_omnivoice(job, range(n), voice, tts_engine)
         print(f"   {script.get('title', topic)} — {n} cảnh")
 
         todo = [i for i in range(n) if not (scene_dir(job, i) / "image.png").exists()]
@@ -408,7 +427,7 @@ def main():
         make(args.topic, args.seeds, args.voice, seconds, args.image_model, args.job,
              args.music, args.style, script_path=args.script, tts_engine=args.tts_engine)
     except (OSError, ValueError) as e:
-        if not args.script:
+        if not args.script and args.tts_engine != "omnivoice":
             raise
         ap.error(str(e))
 
