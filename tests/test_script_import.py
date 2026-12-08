@@ -49,7 +49,7 @@ def test_nt1_cli_va_ui_giu_12_canh(script, tmp_path, monkeypatch, capsys):
 def test_nt2_chi_dien_khoa_thieu_va_bao_loi_neu_doi_loi(script, tmp_path, monkeypatch):
     sc = script["scenes"][2]
     del sc["image_subject"]
-    answer = {"narration": sc["narration"], "image_subject": "a clock", "on_screen_text": "Qwen đổi"}
+    answer = {"image_subject": "a clock", "on_screen_text": "Qwen đổi"}
     prompts = []
     monkeypatch.setattr(sl.ScriptWriter, "__init__", lambda self: None)
 
@@ -71,7 +71,7 @@ def test_nt2_chi_dien_khoa_thieu_va_bao_loi_neu_doi_loi(script, tmp_path, monkey
     assert actual["narration"] == sc["narration"]
     assert actual["image_subject"] == "a clock"
     before = (tmp_path / "script.json").read_bytes()
-    answer["narration"] = answer["narration"].strip()
+    answer["narration"] = sc["narration"].strip()
     with pytest.raises(ValueError, match="Cảnh 3: Qwen đã đổi lời gốc"):
         mv.import_script(raw, tmp_path)
     assert (tmp_path / "script.json").read_bytes() == before
@@ -80,6 +80,8 @@ def test_nt2_chi_dien_khoa_thieu_va_bao_loi_neu_doi_loi(script, tmp_path, monkey
 @pytest.mark.parametrize("field, value, error", [
     ("narration", "Việt(한글), Anh.", "Hangul"),
     ("narration", "Việt(한).", "Hangul"),
+    ("on_screen_text", "한글", "on_screen_text.*Hangul"),
+    ("elements", [{"cue": "한글", "object": "clock"}], "cue.*Hangul"),
     ("narration", 42, "narration"),
     ("elements", [None], "elements"),
     ("image_subject", None, "image_subject"),
@@ -109,3 +111,93 @@ def test_nt6_validate_giu_khoang_trang_loi(script):
     original = sc["narration"]
     sl.validate({"scenes": [sc]}, 1, 8, 0, 100)
     assert sc["narration"] == original
+
+
+@pytest.mark.parametrize("last_cue", ["8 tiếng", "nghỉ"])
+def test_r2_dien_lai_cue_va_gioi_han_ba_lan(script, monkeypatch, last_cue):
+    writer = object.__new__(sl.ScriptWriter)
+    sc = script["scenes"][2]
+    del sc["elements"]
+    cues = iter(["cách nhau", last_cue, last_cue])
+    prompts = []
+
+    def ask(messages):
+        prompts.append(messages[-1]["content"])
+        assert "elements" not in sc
+        cue = next(cues)
+        elements = [{"cue": cue, "object": "clock"}]
+        if cue == "nghỉ":
+            elements.append({"cue": "8 tiếng", "object": "clock"})
+        return json.dumps({"elements": elements})
+
+    monkeypatch.setattr(writer, "ask", ask)
+    writer.fill(script)
+    assert "không có nguyên văn trong narration" in prompts[1]
+    assert len(prompts) == (3 if last_cue == "nghỉ" else 2)
+    assert sc["elements"][0]["cue"] == last_cue
+
+
+def test_r2_khong_nhan_cue_sai_sau_ba_lan(script, monkeypatch):
+    writer = object.__new__(sl.ScriptWriter)
+    sc = script["scenes"][2]
+    del sc["elements"]
+    prompts = []
+
+    def ask(messages):
+        prompts.append(messages[-1]["content"])
+        return json.dumps({"elements": [{"cue": "cách nhau", "object": "clock"}]})
+
+    monkeypatch.setattr(writer, "ask", ask)
+    with pytest.raises(ValueError, match="Cảnh 3: .*không có nguyên văn"):
+        writer.fill(script)
+    assert len(prompts) == 3
+    assert "elements" not in sc
+
+
+def test_r3_cue_sat_chi_canh_bao_nhung_loi_khac_van_chan(script, tmp_path):
+    sc = script["scenes"][2]
+    sc["elements"].insert(0, {"cue": "nghỉ", "object": "clock"})
+    _, warnings = mv.import_script(json.dumps(script), tmp_path)
+    assert len(warnings) == 1 and "cảnh 3: cue" in warnings[0] and "cách nhau" in warnings[0]
+    before = (tmp_path / "script.json").read_bytes()
+    sc["elements"].append({"cue": "cách nhau", "object": "clock"})
+    with pytest.raises(ValueError, match="cảnh 3: cue 'cách nhau' không có nguyên văn"):
+        mv.import_script(json.dumps(script), tmp_path)
+    assert (tmp_path / "script.json").read_bytes() == before
+
+
+def test_r4_luu_so_dong_va_giu_khoa_phu_theo_chi_so(script, tmp_path, monkeypatch):
+    script["scenes"] = script["scenes"][:2]
+    mv.import_script(json.dumps(script), tmp_path)
+    monkeypatch.setattr(ui, "JOBS", tmp_path.parent)
+    monkeypatch.setattr(ui.gr, "Info", lambda *args: None)
+    title, rows, _, _ = ui.open_job(tmp_path.name)
+    rows.append(["Thêm đồng hồ.", "a clock", "đồng hồ = clock", "Đồng hồ"])
+    ui.save_script(tmp_path.name, title, rows)
+    scenes = mv.load_script(tmp_path)["scenes"]
+    assert len(scenes) == 3 and scenes[2]["narration"] == "Thêm đồng hồ."
+    assert [sc.get("subtitle_source") for sc in scenes] == ["original", "original", None]
+
+    ui.save_script(tmp_path.name, title, rows[1:])
+    scenes = mv.load_script(tmp_path)["scenes"]
+    assert len(scenes) == 2
+    assert [sc["narration"] for sc in scenes] == [row[0] for row in rows[1:]]
+    assert [sc["subtitle_source"] for sc in scenes] == ["original", "original"]
+
+
+def test_r6_dan_lai_script_da_luu(script, tmp_path):
+    mv.import_script(json.dumps(script), tmp_path)
+    path = tmp_path / "script.json"
+    saved = path.read_text()
+    assert sl.parse_import(saved) == script
+    mv.import_script(saved, tmp_path)
+    assert path.read_text() == saved
+
+
+@pytest.mark.parametrize("location", ["root", "scene", "element"])
+def test_r6_van_chan_khoa_la(script, location):
+    target = {"root": script, "scene": script["scenes"][0],
+              "element": script["scenes"][0]["elements"][0]}[location]
+    target["unknown"] = True
+    with pytest.raises(ValueError):
+        sl.parse_import(json.dumps(script))

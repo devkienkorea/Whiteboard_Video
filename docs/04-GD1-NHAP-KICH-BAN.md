@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd1-nhap-kich-ban` · `/Users/hbm/Claude/Projects/whiteboard-video-gd1`
-- Bước / lượt / người giữ lượt · Lượt 2 Claude review + thử M1: **CHƯA ĐẠT** (R1 CHẶN, R2–R4 NÊN SỬA). Chờ **Codex** sửa ở lượt 3.
+- Bước / lượt / người giữ lượt · Codex đã sửa R1–R6 ở lượt 3. Kết luận nghiệm thu lượt 2 vẫn **CHƯA ĐẠT**, chờ Claude kiểm lại.
 - SHA gốc · `1c50fcfb223f77d0cea1592fc1352a47d0924b88` (`main`, đã merge GĐ0).
-- SHA code đã kiểm · `a47b74508700275e80dfc9b1a2a42ecdfeda3192` (Claude commit hộ phần Codex làm ở lượt 1).
-- Việc tiếp theo · Codex sửa R1–R4, cân nhắc R5–R6, thêm test; Claude thử lại NT-2 với Qwen thật và bấm UI.
+- SHA code đã kiểm · Claude thử M1 trên code `a47b745`, ghi kết quả ở `20076b3`. Codex kiểm pytest tại HEAD `20076b3` cộng diff worktree lượt 3.
+- Việc tiếp theo · Claude review R1–R6, thử lại NT-2 với Qwen thật và kiểm giao diện dán JSON, cảnh báo và thêm/xóa dòng.
 
 ## 1. Yêu cầu
 
@@ -108,16 +108,27 @@ CLI dùng slug tiêu đề nếu không chỉ định `--job`. UI dùng job đan
 
 - Chưa bấm UI thật (ô dán JSON, cảnh báo, lỗi Hangul trên giao diện). Chưa thử tăng số cảnh trên M1 (pytest có).
 
+### Lượt 3 · Codex sửa R1–R6
+
+- 2026-12-08 · HEAD `20076b3` cộng diff worktree. Bằng chứng hồi quy ở `tests/test_script_import.py`.
+- **R1 · ĐÃ SỬA.** Qwen giả trả JSON thiếu `narration` vẫn nhập được, giữ nguyên lời và trường đã có. Khi Qwen trả lời đã bỏ khoảng trắng, lần nhập dừng và file cũ giữ nguyên. Phép so lời trước/sau trong `import_script` vẫn chạy.
+- **R2 · ĐÃ SỬA.** Kiểm schema và nội dung trên bản ghép thử từng cảnh. Qwen giả trả cue sai rồi đúng được nhận ở lần 2, prompt lần 2 có lỗi validate. Ca cue sai cả 3 lần bị từ chối. Ca sau lần 3 chỉ còn cue sát được nhận.
+- **R3 · ĐÃ SỬA.** Test nhập cue sát thành công và nhận cảnh báo theo cảnh. Khi kèm cue không có trong lời, lần nhập bị chặn và file cũ giữ nguyên, kể cả khi nội dung cue sai chứa cụm “cách nhau”.
+- **R4 · ĐÃ SỬA.** Test qua `ui.save_script` thêm từ 2 lên 3 cảnh rồi xóa dòng còn 2 cảnh, kiểm lời và `subtitle_source` theo chỉ số. Giao diện tải lại danh sách cảnh sau khi lưu và chọn cảnh đầu nếu bảng còn dòng.
+- **R5 · ĐÃ SỬA.** Test Hangul trong `on_screen_text` và `cue` báo đúng trường, đúng cảnh trước khi gọi Qwen.
+- **R6 · ĐÃ SỬA.** Test đọc và dán lại chính nội dung `script.json` đã lưu. `topic` ở gốc và `subtitle_source` ở cảnh được bỏ qua khi đọc. Test khóa lạ ở gốc, cảnh và phần tử đều bị chặn.
+- `PYTHONDONTWRITEBYTECODE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider` · **93 đạt**. `git diff --check` đạt. Test dùng dữ liệu tạm và Qwen giả. Chờ Claude thử Qwen thật trên M1 và thao tác trên UI.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái | Ghi chú |
 | --- | --- | --- | --- | --- |
-| R1 | CHẶN | `pipeline/script_llm.py` `ScriptWriter.fill`: bắt Qwen chép lại `narration`, Qwen thật trả đủ khóa thiếu nhưng bỏ `narration` → mọi JSON thiếu khóa đều lỗi (lần 1, 1b) | MỞ | Lời gốc đã được giữ vì chỉ `sc.update` khóa thiếu, `import_script` vẫn so trước/sau. Bỏ yêu cầu chép `narration` (chỉ báo lỗi nếu Qwen trả `narration` khác). Test với câu trả lời không có `narration` |
-| R2 | NÊN SỬA | `ScriptWriter.fill` không thử lại: giá trị Qwen điền làm `validate` lỗi (cue cách 3 từ ở lần 1b, object không có trong `image_subject`…) thì cả lần nhập hỏng | MỞ | Thử lại tối đa 3 lần, gửi kèm lỗi như `write()`. Kiểm từng cảnh bằng `validate` trước khi nhận |
-| R3 | NÊN SỬA | `make_video.import_script`: lỗi `CUE_GAP` chặn cứng. Tái hiện: `"Uống nước và táo mỗi sáng nhé"` với cue `nước`/`táo` → `cue 'nước' và 'táo' cách nhau 2 từ, cần ≥4` | MỞ | Trái quyết định `only_soft` (bug "ổ cứng cũ" trong PROGRESS). Chuyển lỗi cue sát thành cảnh báo |
-| R4 | NÊN SỬA | `ui.save_script` dùng `zip(s["scenes"], rows)`: Dataframe cho thêm/xoá dòng, dòng thêm bị bỏ, dòng xoá vẫn giữ cảnh, không báo | MỞ | Trước GĐ1 bảng thay cả danh sách cảnh. Giữ khóa phụ (`subtitle_source`) theo chỉ số nhưng danh sách cảnh theo số dòng, hoặc báo lỗi khi số dòng khác |
-| R5 | GÓP Ý | `parse_import` chỉ kiểm Hangul trong `narration`; `on_screen_text` có Hangul lọt qua, font Chalkboard SE thiếu glyph | MỞ | Báo lỗi theo cảnh cho cả `on_screen_text`, hoặc ghi rõ thuộc GĐ4 |
-| R6 | GÓP Ý | `script.json` sau nhập có `subtitle_source`, `topic`; dán lại chính file này vào ô nhập bị từ chối vì khóa lạ | MỞ | Bỏ qua các khóa nội bộ khi nhập, hoặc ghi trong README |
+| R1 | CHẶN | `pipeline/script_llm.py` `ScriptWriter.fill`: bắt Qwen chép lại `narration`, Qwen thật trả đủ khóa thiếu nhưng bỏ `narration` → mọi JSON thiếu khóa đều lỗi (lần 1, 1b) | MỞ | Lượt 3 đã sửa và kiểm Qwen giả có hoặc thiếu lời. Chờ Claude thử lại Qwen thật |
+| R2 | NÊN SỬA | `ScriptWriter.fill` không thử lại: giá trị Qwen điền làm `validate` lỗi (cue cách 3 từ ở lần 1b, object không có trong `image_subject`…) thì cả lần nhập hỏng | MỞ | Lượt 3 đã sửa và kiểm prompt có lỗi, tối đa 3 lần, nhận nếu chỉ còn lỗi mềm. Chờ Claude kiểm lại |
+| R3 | NÊN SỬA | `make_video.import_script`: lỗi `CUE_GAP` chặn cứng. Tái hiện: `"Uống nước và táo mỗi sáng nhé"` với cue `nước`/`táo` → `cue 'nước' và 'táo' cách nhau 2 từ, cần ≥4` | MỞ | Lượt 3 đã sửa và kiểm cảnh báo cue sát, lỗi khác vẫn chặn. Chờ Claude kiểm lại |
+| R4 | NÊN SỬA | `ui.save_script` dùng `zip(s["scenes"], rows)`: Dataframe cho thêm/xoá dòng, dòng thêm bị bỏ, dòng xoá vẫn giữ cảnh, không báo | MỞ | Lượt 3 đã sửa và kiểm thêm/xóa hàng, giữ khóa phụ theo chỉ số. Chờ Claude kiểm trên UI |
+| R5 | GÓP Ý | `parse_import` chỉ kiểm Hangul trong `narration`; `on_screen_text` có Hangul lọt qua, font Chalkboard SE thiếu glyph | MỞ | Lượt 3 đã thêm kiểm Hangul trong chữ và cue theo cảnh. Chờ Claude kiểm lại |
+| R6 | GÓP Ý | `script.json` sau nhập có `subtitle_source`, `topic`; dán lại chính file này vào ô nhập bị từ chối vì khóa lạ | MỞ | Lượt 3 đã kiểm dán lại file lưu và chặn khóa lạ. Chờ Claude kiểm lại |
 
 ## 6. Nghiệm thu
 

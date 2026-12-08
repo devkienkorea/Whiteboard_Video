@@ -142,15 +142,17 @@ def parse_import(raw):
         script = json.loads(raw)
     except json.JSONDecodeError as e:
         raise ValueError(f"JSON lỗi tại dòng {e.lineno}, cột {e.colno}: {e.msg}") from e
-    if not isinstance(script, dict) or script.keys() != {"title", "scenes"}:
+    if not isinstance(script, dict) or script.keys() - {"topic"} != {"title", "scenes"}:
         raise ValueError("JSON cần đúng hai khóa 'title' và 'scenes'.")
+    script.pop("topic", None)
     if not isinstance(script["title"], str) or not script["title"].strip():
         raise ValueError("'title' cần là chuỗi có nội dung.")
     if not isinstance(script["scenes"], list) or not script["scenes"]:
         raise ValueError("'scenes' cần là mảng có ít nhất một cảnh.")
     for i, sc in enumerate(script["scenes"], 1):
-        if not isinstance(sc, dict) or sc.keys() - {"narration", *OPTIONAL_FIELDS}:
+        if not isinstance(sc, dict) or sc.keys() - {"narration", "subtitle_source", *OPTIONAL_FIELDS}:
             raise ValueError(f"Cảnh {i}: cần object có các khóa đúng schema.")
+        sc.pop("subtitle_source", None)
         narration = sc.get("narration")
         if not isinstance(narration, str) or not narration.strip():
             raise ValueError(f"Cảnh {i}: 'narration' cần là chuỗi có nội dung.")
@@ -159,6 +161,8 @@ def parse_import(raw):
         for key in ("image_subject", "on_screen_text"):
             if key in sc and not isinstance(sc[key], str):
                 raise ValueError(f"Cảnh {i}: '{key}' cần là chuỗi.")
+        if HANGUL.search(sc.get("on_screen_text", "")):
+            raise ValueError(f"Cảnh {i}: 'on_screen_text' có Hangul, chưa hỗ trợ hiển thị tiếng Hàn.")
         if "elements" in sc:
             els = sc["elements"]
             if not isinstance(els, list) or not 1 <= len(els) <= 3 or any(
@@ -166,12 +170,17 @@ def parse_import(raw):
                 or any(not isinstance(v, str) or not v.strip() for v in e.values()) for e in els
             ):
                 raise ValueError(f"Cảnh {i}: 'elements' cần 1–3 vật thể có chuỗi 'cue' và 'object'.")
+            if any(HANGUL.search(e["cue"]) for e in els):
+                raise ValueError(f"Cảnh {i}: 'cue' có Hangul, chưa hỗ trợ tiếng Hàn.")
     return script
 
 
 def only_soft(errors):
     """Chỉ còn lỗi cue sát nhau (lỗi mềm) — kịch bản vẫn dùng được."""
-    return bool(errors) and all("cách nhau" in e for e in errors)
+    return bool(errors) and all(
+        re.search(r" cách nhau \d+ từ, cần ≥\d+ — bớt vật thể hoặc chọn cue xa nhau hơn$", e)
+        for e in errors
+    )
 
 
 class ScriptWriter:
@@ -231,22 +240,43 @@ class ScriptWriter:
                 continue
             prompt = (
                 f"Điền các khóa còn thiếu của cảnh whiteboard: {', '.join(missing)}. "
-                "Chỉ trả một object JSON với các khóa này và narration sao chép đúng từng ký tự, "
-                "kể cả khoảng trắng và xuống dòng. image_subject mô tả hình đơn giản bằng tiếng Anh. "
+                "Chỉ trả một object JSON với các khóa này. "
+                "image_subject mô tả hình đơn giản bằng tiếng Anh. "
                 "elements gồm 1–3 vật thể với object lấy từ image_subject, cue lấy nguyên văn từ narration, "
                 f"theo thứ tự nói và cách nhau ít nhất {CUE_GAP} từ. "
                 "on_screen_text tối đa 5 từ và 32 ký tự, dùng chuỗi rỗng nếu không cần chữ.\n"
                 + json.dumps(sc, ensure_ascii=False)
             )
-            try:
-                answer = extract_json(self.ask([{"role": "user", "content": prompt}]))
-            except ValueError as e:
-                raise ValueError(f"Cảnh {i}: Qwen trả JSON lỗi: {e}") from e
-            if answer.get("narration") != sc["narration"]:
-                raise ValueError(f"Cảnh {i}: Qwen đã đổi lời gốc hoặc thiếu 'narration'.")
-            if any(key not in answer for key in missing):
-                raise ValueError(f"Cảnh {i}: Qwen chưa điền đủ khóa thiếu.")
-            sc.update({key: answer[key] for key in missing})
+            messages = [{"role": "user", "content": prompt}]
+            for attempt in range(1, 4):
+                raw = self.ask(messages)
+                try:
+                    answer = extract_json(raw)
+                except ValueError as e:
+                    errors = [f"Qwen trả JSON lỗi: {e}"]
+                else:
+                    if "narration" in answer and answer["narration"] != sc["narration"]:
+                        raise ValueError(f"Cảnh {i}: Qwen đã đổi lời gốc.")
+                    if any(key not in answer for key in missing):
+                        errors = ["Qwen chưa điền đủ khóa thiếu."]
+                    else:
+                        additions = {key: answer[key] for key in missing}
+                        candidate = {"title": script["title"], "scenes": [{**sc, **additions}]}
+                        try:
+                            parse_import(json.dumps(candidate, ensure_ascii=False))
+                        except ValueError as e:
+                            errors = [str(e).removeprefix("Cảnh 1: ")]
+                        else:
+                            errors = [e.removeprefix("cảnh 1: ") for e in validate(candidate, imported=True)]
+                            if not errors or (attempt == 3 and only_soft(errors)):
+                                sc.update(additions)
+                                break
+                messages += [
+                    {"role": "assistant", "content": raw},
+                    {"role": "user", "content": "Sửa các lỗi sau rồi trả lại JSON:\n- " + "\n- ".join(errors)},
+                ]
+            else:
+                raise ValueError(f"Cảnh {i}: " + "\n".join(errors))
         return script
 
     def close(self):

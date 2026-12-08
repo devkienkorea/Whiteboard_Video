@@ -185,7 +185,7 @@ def write_script(job, topic, seconds=(45, 70)):
 
 
 def import_script(raw, job=None):
-    """Nhập JSON đã duyệt vào job và trả thư mục cùng cảnh báo độ dài."""
+    """Nhập JSON đã duyệt vào job và trả thư mục cùng cảnh báo."""
     from pipeline import script_llm
 
     script = script_llm.parse_import(raw)
@@ -197,9 +197,10 @@ def import_script(raw, job=None):
                 raise ValueError(f"Cảnh {i}: lời gốc đã đổi sau khi điền trường thiếu.")
         script = script_llm.parse_import(json.dumps(filled, ensure_ascii=False))
     errors = script_llm.validate(script, imported=True)
-    if errors:
-        raise ValueError("\n".join(errors))
-    warnings = []
+    hard_errors = [error for error in errors if not script_llm.only_soft([error])]
+    if hard_errors:
+        raise ValueError("\n".join(hard_errors))
+    warnings = errors
     for i, sc in enumerate(script["scenes"], 1):
         words = len(sc["narration"].split())
         if words > 45:
