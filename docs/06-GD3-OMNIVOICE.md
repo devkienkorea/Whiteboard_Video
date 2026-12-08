@@ -1,0 +1,58 @@
+# 06 · GĐ3: OmniVoice local
+
+## 0. Trạng thái
+
+- Nhánh / worktree · `codex/gd3-omnivoice` · `/Users/hbm/Claude/Projects/whiteboard-video-gd3` (Claude tạo từ `main`).
+- Bước / lượt / người giữ lượt · Lượt 1 Codex: lập plan ở mục 2 rồi triển khai.
+- SHA gốc · `ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`.
+- Việc tiếp theo · Codex plan + code, Claude review và đo trên M1.
+
+## 1. Yêu cầu
+
+> 2026-12-08 · Người dùng: "Giao GĐ3 cho Codex làm tiếp, theo dõi và review tới khi đạt rồi báo cáo lại cho tôi biết kết quả"
+
+- Vai giống GĐ2: **Codex lập plan + triển khai, Claude review, đo M1 và nghiệm thu**, người dùng quyết định merge/push. Người dùng giao làm luôn, không duyệt plan riêng; Claude review plan cùng code. Plan cần đổi phạm vi so với hồ sơ 02 thì ghi `CẦN USER` ở mục 2 và dừng trước khi code phần đó.
+- Phạm vi và tiêu chí lấy từ `docs/02-KE-HOACH-VIDEO-DUNG-DUOC.md`: GĐ3 ở mục 4, mục 3.2 (dấu WAV), mục 3.3 (vòng đời TTS mức job), H10 (sample rate), R5 và R6 ở mục 6–8.
+- Nền đã có: GĐ0 (`pipeline/validity.py`, TTS gom theo engine ở mức job), GĐ2 (`tts.reading_segments(text, engine)`, `align.align_segments`, `--tts-engine` cho CLI/batch/UI).
+
+### Môi trường Claude đã chuẩn bị (2026-12-08)
+
+- Venv riêng `models/omnivoice/.venv` (Python 3.11, `torch==2.8.0`, `torchaudio==2.8.0`, `omnivoice==0.2.1` từ PyPI). Trọng số `k2-fsa/OmniVoice` tải về `models/omnivoice/weights`. `models/` không commit; worktree có symlink tạm `models -> ../whiteboard-video/models`.
+- Mã nguồn gói đọc được tại `models/omnivoice/.venv/lib/python3.11/site-packages/omnivoice/`. Xem API clone (`ref_audio`, `ref_text`, prompt giọng tái dùng được), sample rate ra, backend MPS.
+- Sandbox Codex không có mạng và không có Metal. Codex không chạy model; pytest không nạp model. Claude chạy mọi bước nặng trên M1 và ghi số đo vào hồ sơ.
+- **Chưa có giọng mẫu thật** trong `assets/voices/` (hồ sơ 02 mục 5). Để không chặn việc code và đo, Claude dùng giọng mẫu tạm do engine sẵn có đọc (10 giây, sạch) ở job thử. Kết luận cuối về chất lượng clone chờ người dùng thu giọng; số đo tốc độ/RAM dùng được vì chỉ phụ thuộc độ dài mẫu.
+
+### Điểm phải có trong plan
+
+1. **Worker** `tools/omnivoice_worker.py` chạy bằng `models/omnivoice/.venv/bin/python` (khác `.venv` chính): nhận JSON (danh sách đoạn của cả job + giọng mẫu + tham số sinh), nạp model 1 lần, ghi WAV từng đoạn, lỗi theo đoạn (một đoạn hỏng không làm hỏng cả job). Worker chỉ dùng thư viện của venv OmniVoice, không import `pipeline/`.
+2. **Prompt giọng clone** lưu cache, khoá theo hash nội dung giọng mẫu (đổi file cùng tên vẫn làm mới). Nếu cần `ref_text`, ghi rõ lấy từ đâu (file đi kèm, hay ASR) và đưa vào dấu.
+3. **Tích hợp `pipeline/tts.py`**: engine `omnivoice` đi qua đường TTS mức job hiện có (một lần gọi worker cho mọi cảnh thiếu WAV), không gọi subprocess theo từng cảnh. `reading_segments(..., "omnivoice")`: chọn `text_doc` (lời gốc hay `normalize`) theo tái hiện thực trên M1, ghi lý do. Align theo `align.align_segments` như GĐ2.
+4. **Dấu WAV** (mục 3.2): engine, model/phiên bản, hash giọng mẫu, `text_doc`, tham số sinh có hiệu lực. Đổi engine hoặc giọng mẫu → dựng lại đúng các cảnh lệch dấu.
+5. **Sample rate** (H10): đọc rate thực OmniVoice trả (upstream 24 kHz), không giả định.
+6. **`--tts-engine omnivoice`** cho `make_video.py`, `batch.py`, UI. Thiếu venv/trọng số/giọng mẫu → báo lỗi rõ bằng tiếng Việt trước khi chạy bước nặng.
+7. **Công cụ đo** cho Claude chạy trên M1: load lạnh, synth ấm 10 cảnh ~30 từ, toàn job; backend (MPS/CPU), peak RSS worker, áp lực bộ nhớ và swap (`vm_stat`/`memory_pressure`). Ghi báo cáo ra job thử.
+
+### Tiêu chí tối thiểu (hồ sơ 02, GĐ3)
+
+- Pytest không nạp model: hợp đồng JSON worker (giả lập worker), dấu WAV đổi khi đổi engine/giọng mẫu/tham số, lỗi theo đoạn, báo lỗi thiếu venv/giọng mẫu, `--tts-engine omnivoice` ở CLI/batch/UI.
+- Trên M1 (Claude chạy): `--tts-engine omnivoice` dựng trọn 1 video; số đo ghi vào `PROGRESS.md`; quyết định có/không mở hồ sơ Colab kèm số liệu. Ngân sách đề xuất: TTS toàn job 10 cảnh ≤ 5 phút, không swap đáng kể.
+- Whisper khớp ≥ 90% token trên bộ câu Việt/Anh của GĐ2 (`tools/gd2_asr.py` mở rộng cho engine omnivoice nếu cần).
+
+Codex viết bảng NT-# đầy đủ ở mục 2, commit local trên nhánh này, ghi SHA và các lệnh Claude cần chạy trên M1 ở mục 4.
+
+## 2. Kế hoạch
+
+(Codex viết.)
+
+## 3. Duyệt plan
+
+Người dùng giao làm luôn (mục 1). Claude review plan cùng code.
+
+## 4. Các lượt
+
+## 5. Lỗi review
+
+| Mã | Mức | Vị trí | Nội dung | Trạng thái |
+| --- | --- | --- | --- | --- |
+
+## 6. Nghiệm thu
