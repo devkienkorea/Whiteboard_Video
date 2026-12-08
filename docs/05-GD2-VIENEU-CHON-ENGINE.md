@@ -3,12 +3,12 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd2-vieneu-engine` · `/Users/hbm/Claude/Projects/whiteboard-video-gd2` (Codex tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT phần máy kiểm** (NT-1–NT-4), R1–R3 đã đóng. NT-5 chờ người dùng nghe. Chưa merge.
+- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT** (NT-1–NT-5), R1–R3 đã đóng. Người dùng nghe NT-5 đúng cả 16 ca và duyệt merge.
 - SHA gốc · `3a070746560137945993cad61007bed45800a2c6`.
 - SHA code đã review · `5fda51b7ba20a0f3c773e65ff6a10ad2990ca26d` (Codex lượt 1).
 - SHA trước lượt 3 · `ab04a062fbf73650638eb03981d4572715e2e1b7` (review lượt 2).
 - SHA code đã kiểm · `681668ed450e4fdba3c9c083c26064d409cf7d97` (Codex lượt 3).
-- Việc tiếp theo · Người dùng nghe `jobs/gd2-thu/nghe.md` (worktree gd2), ghi đúng/sai từng ca, rồi quyết định merge/push.
+- Việc tiếp theo · GĐ3 OmniVoice (cần file giọng mẫu).
 
 ## 1. Yêu cầu
 
@@ -51,7 +51,7 @@ Codex viết bảng NT-# đầy đủ ở mục 2. Chạy bước nặng (VieNeu
 | NT-2 | ĐẠT · `681668e` | `test_anh_xa_token_goc` (9 ca), `test_gd1_nt5_phu_de_chu_goc`. Job thật `jobs/gd2-video`: `words.json` theo token gốc, cue `8 tiếng`/`08:30` đặt đúng mốc, karaoke tô `1.5`, `8/12/2026.` trên khung final |
 | NT-3 | ĐẠT · `681668e` | `test_gd2_engine_chi_dung_lai_canh_lech_dau`, `test_gd2_dau_wav_cu_thieu_doan_dung_lai_mot_lan`, `test_chi_doi_giong_giu_engine_da_luu`. Thật: `--tts-engine piper` chỉ dựng lại TTS/align/render (17,4 s), chạy lại 0,56 s |
 | NT-4 | ĐẠT · `681668e` | 146/150 (97,3%) ≥ 90%, ca 13–15 báo riêng kèm token thừa. `jobs/gd2-thu/asr.md` |
-| NT-5 | CHỜ NGƯỜI DÙNG | `jobs/gd2-thu/nghe.md` trong worktree gd2: nghe WAV từng ca số/ngày/tiền/đơn vị + 3 ca ngắn, ghi đúng/sai |
+| NT-5 | ĐẠT · `681668e` | 2026-12-08 người dùng phát cả 16 ca trong `jobs/gd2-thu/nghe.md` (worktree gd2) và trả lời "Tất cả đúng", gồm 3 ca rất ngắn |
 | NT-1 | Chuỗi gửi và transcript VieNeu đúng với bộ câu, chỉ vá ca đã tái hiện | Ghi kết quả trước/sau và so transcript trong pytest |
 | NT-2 | Timestamp, phụ đề, karaoke và cue dùng token gốc | Timestamp giả cho số/ngày/tiền, cue `8 tiếng` và ca cảnh nhập |
 | NT-3 | CLI/batch/UI chọn engine, dấu WAV cũ hoặc khác engine cần dựng lại | Pytest job giả, kiểm tham số CLI và chọn UI |
@@ -143,5 +143,5 @@ Bỏ `--asr-only` khi cần sinh WAV còn thiếu hoặc cũ trước khi đo. K
 | NT-# | Kết quả tại SHA | Bằng chứng |
 | --- | --- | --- |
 
-- Kết luận · **ĐẠT phần máy kiểm** tại `681668e`: NT-1–NT-4 đạt, R1–R2 (NÊN SỬA) và R3 (GÓP Ý) đã đóng. GĐ2 đóng hẳn khi người dùng nghe xong NT-5.
-- Quyết định merge/push của người dùng · chờ.
+- Kết luận · **ĐẠT** tại `681668e`: NT-1–NT-5 đạt, R1–R2 (NÊN SỬA) và R3 (GÓP Ý) đã đóng.
+- Quyết định merge/push của người dùng · 2026-12-08 "tất cả đúng, merge đi": merge vào `main`, chưa push.
