@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd1-nhap-kich-ban` · `/Users/hbm/Claude/Projects/whiteboard-video-gd1`
-- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + thử M1: **ĐẠT**. R1–R6 đã đóng. Chờ người dùng quyết định merge/push.
+- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + thử M1: **ĐẠT**. R1–R6 đã đóng. Đã merge vào `main` (`5fdd952`), chưa push.
 - SHA gốc · `1c50fcfb223f77d0cea1592fc1352a47d0924b88` (`main`, đã merge GĐ0).
 - SHA code đã kiểm · `80060e000df42907db3cca099e1641f42c7d2640` (Codex lượt 3 `5af110c` + Claude khôi phục chốt số cảnh trong bảng UI).
-- Việc tiếp theo · Người dùng quyết định merge vào `main`. Sau đó GĐ2.
+- Việc tiếp theo · GĐ2 (VieNeu đọc đúng chữ + chọn engine).
 
 ## 1. Yêu cầu
 
@@ -158,4 +158,4 @@ CLI dùng slug tiêu đề nếu không chỉ định `--job`. UI dùng job đan
 | NT-6 | ĐẠT · `80060e0` | Pytest + README |
 
 - Kết luận · **ĐẠT** tại `80060e0`. R1–R6 đã đóng, không còn lỗi mở.
-- Quyết định merge/push của người dùng · …
+- Quyết định merge/push của người dùng · 2026-12-08 "Merge vào main" → merge `5fdd952`, 93 pytest đạt trên `main`. Chưa push.
