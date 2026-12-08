@@ -3,9 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd2-vieneu-engine` · `/Users/hbm/Claude/Projects/whiteboard-video-gd2` (Codex tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai và tự kiểm (2026-12-08), chờ Claude review.
+- Bước / lượt / người giữ lượt · Lượt 2 Claude review + thử M1: **CHƯA ĐẠT** (R1, R2 NÊN SỬA, R3 GÓP Ý). Giao Codex sửa ở lượt 3.
 - SHA gốc · `3a070746560137945993cad61007bed45800a2c6`.
-- Việc tiếp theo · Claude review plan và diff tại SHA bàn giao, chạy lại Whisper có Metal. Người dùng nghe kiểm WAV.
+- SHA code đã review · `5fda51b7ba20a0f3c773e65ff6a10ad2990ca26d` (Codex lượt 1).
+- Việc tiếp theo · Codex sửa R1–R3, bàn giao lại. NT-5 chờ người dùng nghe.
 
 ## 1. Yêu cầu
 
@@ -91,10 +92,22 @@ HF_HUB_OFFLINE=1 PYTHONPATH=. /Users/hbm/Claude/Projects/whiteboard-video/.venv/
 HF_HUB_OFFLINE=1 PYTHONPATH=. /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python jobs/gd2-thu/do_asr.py --asr-only
 ```
 
+### Lượt 2 · Claude review + thử M1 · 2026-12-08
+
+- SHA và diff đã xem · `3a07074..5fda51b` (12 file). Plan mục 2 khớp hồ sơ 02 (lớp 2–3 mục 3.1, engine trong dấu WAV, bộ câu cố định). Chỉ vá ca đã tái hiện. Bỏ nhánh `subtitle_source` trong `scene.run`: cảnh Qwen cũng hiện chữ gốc trên phụ đề, đúng hợp đồng 3.1. Cảnh cũ lệch dấu WAV do đổi `sentences` → `segments` nên dựng lại một lần.
+- Pytest · `PYTHONDONTWRITEBYTECODE=1 …/.venv/bin/python -m pytest -q -p no:cacheprovider` → **107 đạt** (3,24 giây). `git diff --check` sạch.
+- NT-4 ASR có Metal · `HF_HUB_OFFLINE=1 PYTHONPATH=. …/.venv/bin/python jobs/gd2-thu/do_asr.py --asr-only` (23 giây, dùng lại WAV Codex) → **Việt/Anh 134/137 (97,8%)**. Lệch: ca 01 whisper nghe "khu trăm" (1 token), ca 11 `AI` → "ai" (2 token). Ba ca ngắn ghi 2/2, 2/2, 1/1, nhưng xem R1.
+- Job thật 2 cảnh `jobs/gd2-video` (`--script`, `--seeds 1`, JSON có `8 tiếng`, `1.5 lít`, `10.000đ`, `08:30`, `8/12/2026`) · 155 giây, whisper khớp 100% cả 2 cảnh (17/17, 29/29). `words.json` theo token gốc: `8` 0,82 s, `1.5` 2,46 s, `10.000đ,` 1,10 s, `08:30` 2,48 s, `ngày` 3,56 s + `8/12/2026.` 3,76 s (không lặp chữ "ngày"). Cue `8 tiếng` → 0,62 s, `08:30` → 2,28 s (lead 0,2 s). Khung hình final: karaoke tô `1.5` và `8/12/2026.` đúng chữ gốc, chai nước được vẽ khi đọc "1.5 lít".
+- Đổi engine thật · cùng job `--tts-engine piper` → chỉ TTS + align + render lại, 17,4 giây, whisper 93%/92%. Chạy lại không đổi → 0,56 giây, không gọi bước nặng.
+- Ca biên `align_segments` (timestamp giả, normalizer thật) · `–`, `…`, `(khoảng $5).`, `500ml.`, `GDP`, `2026,` đều ánh xạ đủ token gốc, khớp 1.0. Phát hiện R2.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái | Ghi chú |
 | --- | --- | --- | --- | --- |
+| R1 | NÊN SỬA | `jobs/gd2-thu/do_asr.py`, `align_segments` metrics. Ca 14 `Đi thôi.`: WAV 1,52 s, whisper nghe `Đi thôi, đi thôi.`. Ca 15 `Đúng.`: WAV 1,37 s, nghe `Đúng. Đúng ha.`. Báo cáo ghi 2/2 và 1/1 vì chỉ đếm token tham chiếu khớp, không phạt token thừa (đúng điều hồ sơ 02 R4 cảnh báo). VieNeu có thể đọc lặp câu rất ngắn | MỞ | Báo cáo ghi thêm số token whisper nghe và token thừa từng câu, cờ cảnh báo khi thừa. Đưa script đo vào repo (ví dụ `tools/`) để tái chạy được. Thêm ba ca ngắn vào `nghe.md` để người dùng nghe. Không bắt buộc vá VieNeu ở GĐ2, nhưng ghi rõ kết quả |
+| R2 | NÊN SỬA | `tts._patch_vieneu`. `"Uống" 2 ly — 500ml.` → VieNeu trước G2P: `uống hai ly trừ năm trăm mi li lít.` Gạch dài `—` bị đọc là "trừ". Kịch bản ChatGPT (luồng GĐ1) hay dùng `—`. Gạch ngắn `–` đứng tách đã ổn (`ngủ, rồi dậy`) | MỞ | Vá nhỏ: `—` (và `–` nếu cũng lỗi ở ngữ cảnh số) giữa hai từ → dấu phẩy trong `text_doc`. Thêm ca vào `tests/tts_cases.txt` và pytest. Không đổi lời gốc |
+| R3 | GÓP Ý | `validity.scene_config`. Chỉ truyền `--voice` không có `--tts-engine` thì engine bị ép `vieneu`, kể cả khi cảnh đã lưu piper. `--voice vi_VN-vais1000-medium` sẽ gửi tên giọng Piper cho VieNeu | MỞ | Khi chỉ có `--voice`, giữ engine đã lưu của cảnh; hoặc ghi rõ trong help `--voice` chỉ dành cho VieNeu. Codex chọn |
 
 ## 6. Nghiệm thu
 
