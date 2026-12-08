@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd0-chay-lai` · `/Users/hbm/Claude/Projects/whiteboard-video-gd0`
-- Bước / lượt / người giữ lượt · Lượt 2 Claude review + đo M1: **ĐẠT**, không có lỗi CHẶN/NÊN SỬA. Chờ người dùng quyết định merge.
+- Bước / lượt / người giữ lượt · Lượt 2 Claude review + đo M1: **ĐẠT**, không có lỗi CHẶN/NÊN SỬA. Đã merge vào `main` (`42874d8`), chưa push.
 - SHA gốc · `53466ae9e961bd105cc9349c5d7f4399f6325ca2` (`main`, có hồ sơ 02 đã đóng R1–R8).
 - SHA code đã kiểm · `f608bb6dd96897a85b8463828ddd295d133e935f` (Claude commit hộ phần Codex làm ở lượt 1).
-- Việc tiếp theo · Người dùng quyết định merge `codex/gd0-chay-lai` vào `main`. R1, R2 là góp ý, không chặn.
+- Việc tiếp theo · GĐ1 (nhập kịch bản đã duyệt). R1, R2 góp ý còn mở.
 
 ## 1. Yêu cầu
 
@@ -99,4 +99,4 @@ Phạm vi là chạy lại CLI/UI/batch, thu thời gian và dự phòng khi gh�
 | NT-7 | ĐẠT · `f608bb6` | thời lượng lệch 0,000 giây; lệch tiếng-hình cảnh cuối +1 ms |
 
 - Kết luận · **ĐẠT**. Không có lỗi CHẶN/NÊN SỬA. R1, R2 góp ý chờ người dùng.
-- Quyết định merge/push của người dùng · chờ.
+- Quyết định merge/push của người dùng · 2026-12-08 "Merge vào main" → merge `42874d8`, 71 pytest đạt trên `main`. Chưa push.
