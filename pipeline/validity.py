@@ -161,8 +161,10 @@ def voice_inputs(sc):
 
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
+    from pipeline.render import SHOW_HAND
+
     strokes = d / "strokes.json"
-    render = {"version": 3, "lead": lead}  # Lịch ưu tiên mốc cue
+    render = {"version": 4, "lead": lead, "show_hand": SHOW_HAND}
     if tts.HANGUL.search(sc["narration"] + sc.get("text", "")):
         from pipeline.subtitles import KOREAN_FONT
 

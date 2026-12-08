@@ -3,10 +3,10 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd5-hinh-net-ve` · `/Users/hbm/Claude/Projects/whiteboard-video-gd5` (Claude tạo từ `main`). Symlink `models` trỏ về repo gốc, không commit.
-- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai và tự kiểm. Lượt 2 Claude review, đo M1 và nghiệm thu.
+- Bước / lượt / người giữ lượt · Lượt 3 Codex đã sửa R1. Bàn giao Claude đo M1 và quyết định đóng R1.
 - SHA gốc · `0189767f965e5dda3067e995b2a364bc6ae88749` (`main` sau GĐ4).
 - SHA brief · `8596da61fd46a00e335b8892954745f78009e963`.
-- Việc tiếp theo · Claude chạy lệnh mục 4, đối chiếu NT-1 đến NT-5 và trình video cho người dùng.
+- Việc tiếp theo · Claude chạy khối M1 lượt 3 ở mục 4, đối chiếu NT-1, NT-2 (đã đổi theo R1), NT-5 và trình bản bỏ tay cho người dùng.
 
 ## 1. Yêu cầu
 
@@ -155,11 +155,72 @@ printf '%s\n' "$out"
 
 Ghi kết quả theo NT-# từ log, `timings-*.json`, `moc-*.txt`, ảnh `khung-*` và `anh-moi/scene_{02,05,06}/gen/scores.json`. Xem khung đầu và đoạn chuyển cảnh khi so `gd5-mau/final.mp4` với `anh-cu/final.mp4`. Xem ba cảnh L4 trong `anh-moi/final.mp4` và đưa video này cho người dùng.
 
+### Lượt 3 · Codex sửa R1 · 2026-12-09
+
+- SHA review đầu lượt · `28c30b1283d60bf78df5fdf88602d3d13154e6ce`. Mặc định tắt tay, bỏ travel và outro. Dành thời gian cho chữ viết sau vật thể khi cue đến sớm. Dấu dựng v4 lưu `show_hand`.
+- Pytest offline **148 đạt**. `git diff --check` sạch. Đo lịch mới từ dữ liệu đã lưu của `anh-moi`: 13 vật đều có mốc chạm, độ lệch −0,213 đến 0,000 s. Cảnh 1, 2, 6 ghi riêng theo CUE_GAP. Đây là số đo lịch, lần dựng media mới chờ M1.
+- NT-2 theo R1: xem cảnh đầu, chuyển cảnh và khung cuối để xác nhận tay đã biến mất và hình đủ nét. Kiểm chữ hiện dần khi phát video. NT-4 vẫn theo kết quả lượt 2.
+
+#### Lệnh M1 lượt 3
+
+<!-- gd5-r1-m1 -->
+```bash
+set -euo pipefail
+root=/Users/hbm/Claude/Projects/whiteboard-video
+cd /Users/hbm/Claude/Projects/whiteboard-video-gd5
+py="$root/.venv/bin/python"
+src="$root/jobs/gd5-nghiem-thu.hPU8te/anh-moi"
+out="$(mktemp -d "$root/jobs/gd5-bo-tay.XXXXXX")"
+job="$out/anh-moi"
+export PYTHONDONTWRITEBYTECODE=1 HF_HUB_OFFLINE=1
+git rev-parse HEAD
+/bin/cp -Rp "$src" "$job"
+files=("$job"/scene_*/scene.mp4 "$job"/scene_*/build.json "$job/final.mp4" "$job/final.json")
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-truoc.txt"
+
+"$py" make_video.py "GD5 bỏ tay" --job "$job" 2>&1 | tee "$out/dung.log"
+cp "$job/timings.json" "$out/timings-dung.json"
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-dung.txt"
+awk 'NR==FNR {old[FNR]=$0; next} $0==old[FNR] {print "Chưa đổi:", $0; bad=1} END {exit bad}' \
+  "$out/stat-truoc.txt" "$out/stat-dung.txt"
+for d in "$job"/scene_*; do
+  cmp "$src/${d##*/}/image.png" "$d/image.png"
+done
+
+{ time "$py" make_video.py "GD5 bỏ tay" --job "$job"; } 2>&1 | tee "$out/chay-lai.log"
+cp "$job/timings.json" "$out/timings-chay-lai.json"
+stat -f '%N %m %i %z' "${files[@]}" > "$out/stat-chay-lai.txt"
+diff -u "$out/stat-dung.txt" "$out/stat-chay-lai.txt"
+"$py" - "$out" "$job" <<'PYM1'
+import json
+import sys
+from pathlib import Path
+
+out, job = map(Path, sys.argv[1:])
+first = json.loads((out / "timings-dung.json").read_text())
+again = json.loads((out / "timings-chay-lai.json").read_text())
+marks = list(job.glob("scene_*/build.json"))
+assert len(first["scenes"]) == len(again["scenes"]) == len(marks) == 6
+assert first["steps"]["render"] > 0 and again["steps"]["render"] == 0
+assert all(row["render"]["reason"] == "Cảnh thiếu hoặc cũ" for row in first["scenes"].values())
+assert all(row["render"]["reason"] == "Cảnh hợp lệ" for row in again["scenes"].values())
+assert again["final"]["reason"] == "Final hợp lệ" and again["seconds"] <= 60
+for mark in marks:
+    settings = json.loads(mark.read_text())["inputs"]["render"]
+    assert settings["version"] == 4 and settings["show_hand"] is False, mark
+PYM1
+"$py" tools/gd5_moc_cham.py "$job" --frames "$out/khung" | tee "$out/moc-cham.txt"
+if rg -n 'LỖI L[13]' "$out/moc-cham.txt"; then
+  exit 1
+fi
+printf 'Video: %s\nBằng chứng: %s\n' "$job/final.mp4" "$out"
+```
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Lỗi và bằng chứng | Trạng thái |
 |---|---|---|---|---|
-| R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | MỞ |
+| R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | ĐÃ SỬA (lượt 3). Pytest kiểm không tạo/ghép tay, chữ và nét hiện dần, khung cuối đủ, bật lại tay đổi dấu cảnh. Đo lịch 13 vật lệch tối đa 0,213 s. Chờ Claude dựng M1 và đóng. |
 
 ### Lượt 2 · Claude review + đo M1 · 2026-12-09
 

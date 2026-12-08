@@ -13,17 +13,32 @@ def element(i, path):
     return {"id": i, "strokes": [path] if path else [], "has_color": False, "bbox": [0, 0, 0, 0]}
 
 
-def test_cue_som_chu_viet_sau_va_tay_bat_dau_tren_giay():
+def test_cue_som_chu_viet_sau_khi_tat_tay():
     meta = {"canvas": [1080, 1920], "elements": [element(1, [[20, 30], [260, 30]])]}
     lines = [(10, 200, 4, 20, 12)]
     steps = render.drawing_steps(meta, lines, [0.1], 3)
     assert [kind for kind, _, _ in steps][:2] == ["wait", "draw"]
     assert first_contacts(steps) == {1: 0.1}
-    assert tuple(render.initial_pen(steps)) == (20, 30)
+    assert all(kind != "travel" for kind, _, _ in steps)
     assert any(kind == "write" for kind, _, _ in steps)
     early_text = render.drawing_steps(meta, lines, [1.5], 3)
     assert early_text[0][0] == "write"
     assert first_contacts(early_text) == {1: 1.5}
+
+
+def test_bat_lai_tay_doi_lich_va_dau_canh(tmp_path, monkeypatch):
+    meta = {"canvas": [1080, 1920], "elements": [element(1, [[20, 30], [260, 30]])]}
+    (tmp_path / "image.png").write_bytes(b"anh")
+    sc = {"image": "image.png", "narration": "Lời"}
+    stamp = validity.scene_inputs(tmp_path, sc, {})["render"]
+    assert stamp["version"] == 4 and stamp["show_hand"] is False
+
+    monkeypatch.setattr(render, "SHOW_HAND", True)
+    steps = render.drawing_steps(meta, [(10, 200, 4, 20, 12)], [0.1], 3)
+    assert first_contacts(steps) == {1: 0.1}
+    assert tuple(render.initial_pen(steps)) == (20, 30)
+    assert steps[-1][:2] == ("travel", 0.5)
+    assert validity.scene_inputs(tmp_path, sc, {})["render"] == {**stamp, "show_hand": True}
 
 
 def test_vat_the_dai_khong_day_moc_tiep_theo():
@@ -130,10 +145,20 @@ def test_render_giu_du_net_o_khung_cuoi(tmp_path, monkeypatch):
         def wait(self):
             return 0
 
+    def fail_hand(*args):
+        pytest.fail("Chế độ mặc định không được tạo hay ghép bàn tay")
+
     monkeypatch.setattr(render, "open_writer", lambda *args: Writer())
-    monkeypatch.setattr(render, "make_hand", lambda _: (None, None))
-    monkeypatch.setattr(render, "overlay_hand", lambda *args: None)
-    render.render(tmp_path, tmp_path / "giả.mp4", starts=[0.0, 0.5], duration=3.0, draw_speed=1)
+    alpha = np.zeros((H, W), np.float32)
+    alpha[5, 10:110] = 1
+    monkeypatch.setattr(render, "text_layer", lambda *args: (alpha, [(10, 110, 4, 7, 10)]))
+    monkeypatch.setattr(render, "make_hand", fail_hand)
+    monkeypatch.setattr(render, "overlay_hand", fail_hand)
+    render.render(tmp_path, tmp_path / "giả.mp4", starts=[0.0, 0.5], duration=3.0, draw_speed=1, text="Chữ")
+    assert len(frames) == 90
+    assert np.all(frames[0][5, 10:110] > 40)
+    assert any(0 < np.count_nonzero(f[5, 10:110, 0] == 40) < 100 for f in frames)
+    assert np.all(frames[-1][5, 10:110] == 40)
     assert np.any(frames[0][labels == 1] == 0)
     assert np.all(frames[14][labels == 2] > 0)
     assert np.any(frames[15][labels == 2] == 0)

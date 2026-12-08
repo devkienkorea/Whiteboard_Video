@@ -49,13 +49,16 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("job", type=Path)
     ap.add_argument("--frames", type=Path, help="thư mục lưu PNG đầu cảnh, tại cue và cuối cảnh")
-    ap.add_argument("--legacy-render", type=Path, help="render.py tại SHA gốc, dùng khi đo video mẫu cũ")
+    ap.add_argument("--legacy-render", type=Path, help="render.py của bản đã dựng, dùng khi đo video cũ")
     args = ap.parse_args()
     legacy = None
     if args.legacy_render:
         spec = importlib.util.spec_from_file_location("legacy_render", args.legacy_render)
         legacy = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(legacy)
+    scheduler = legacy if legacy else render
+    hand = "bật" if getattr(scheduler, "SHOW_HAND", True) else "tắt"
+    print(f"Lịch đo · bàn tay {hand}")
     print("Cảnh | Vật thể | Cue | Mốc cue | Mốc chạm | Chạm − cue | Kết quả")
     dirs = sorted(args.job.glob("scene_*"))
     if not dirs:
@@ -72,11 +75,11 @@ def main():
         text = sc.get("text", "").strip()
         lines = render.text_layer(text, *meta["canvas"])[1] if text else []
         duration = scene.wav_duration(d / "voice.wav") + 0.8
-        if legacy:
+        if not hasattr(scheduler, "drawing_steps"):
             groups, outro = legacy.build_timeline(meta, 1800, 3000, 0.6, *meta["canvas"], lines)
             steps = legacy.schedule(groups, ([0.0] + starts) if text else starts, end=duration - 1.0 - outro[1])
         else:
-            steps = render.drawing_steps(meta, lines, starts, duration)
+            steps = scheduler.drawing_steps(meta, lines, starts, duration)
         contacts = first_contacts(steps)
         gap = close_cues(rows)
         for row in rows:

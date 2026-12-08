@@ -1,4 +1,4 @@
-"""Bước 6: render video bàn tay vẽ nét rồi tô màu từ kết quả của strokes.py.
+"""Bước 6: render video hiện nét vẽ rồi tô màu từ kết quả của strokes.py.
 
 Chạy: python -m pipeline.render jobs/demo --out jobs/demo/scene.mp4 [--duration 10]
 """
@@ -17,6 +17,7 @@ from pipeline import subtitles
 PAPER_BGR = (236, 246, 250)  # giấy trắng ngà
 TEXT_FONT = ("/System/Library/Fonts/Supplemental/ChalkboardSE.ttc", 2)  # Chalkboard SE Bold: nét bút dạ, đủ dấu tiếng Việt
 TEXT_BGR = (40, 40, 40)
+SHOW_HAND = False  # Bật để hiện bàn tay cầm bút, kèm di chuyển và outro.
 
 
 def make_paper(W, H, seed=7):
@@ -178,7 +179,7 @@ def build_timeline(meta, draw_speed, travel_speed, color_time, W, H, text_lines=
     pen = None
 
     def travel(steps, start):
-        if pen is not None:
+        if SHOW_HAND and pen is not None:
             dist = float(np.linalg.norm(start - pen))
             steps.append(("travel", max(0.08, dist / travel_speed), (pen, start)))
 
@@ -209,7 +210,8 @@ def build_timeline(meta, draw_speed, travel_speed, color_time, W, H, text_lines=
                 steps.append(("color", color_time * (0.5 + area_factor), el))
                 pen = np.array([x + w / 2, y + h], np.float32)
         groups.append(steps)
-    return groups, ("travel", 0.5, (pen if pen is not None else offscreen, offscreen))
+    outro = ("travel", 0.5, (pen if pen is not None else offscreen, offscreen)) if SHOW_HAND else None
+    return groups, outro
 
 
 def schedule(groups, starts, end=None, fps=30):
@@ -247,14 +249,20 @@ def drawing_steps(meta, text_lines, starts, duration, fps=30, draw_speed=1800, t
     """Cùng một lịch cho render và công cụ đo."""
     first = next((s for s in starts or [] if s is not None), None)
     text_last = bool(text_lines and first is not None and
-                     sum(0.07 * line[-1] + (0.08 if i else 0) for i, line in enumerate(text_lines)) > first)
+                     sum(0.07 * line[-1] + (0.08 if SHOW_HAND and i else 0) for i, line in enumerate(text_lines)) > first)
     groups, outro = build_timeline(meta, draw_speed, travel_speed, color_time, *meta["canvas"],
                                    text_lines, text_last=text_last)
-    end = duration - hold - outro[1] if duration else None
+    end = duration - hold - (outro[1] if outro else 0) if duration else None
     if starts is not None:
         starts = list(starts)
         if text_lines:
-            starts.insert(len(starts) if text_last else 0, None)
+            text_start = None
+            if text_last and not SHOW_HAND and end is not None:
+                # Chừa thời gian viết chữ sau vật cuối, giữ ít nhất một khung cho cue cuối.
+                last = max(s for s in starts if s is not None)
+                text_time = sum(d for _, d, _ in groups[-1])
+                text_start = max(last + 1 / fps, end - text_time)
+            starts.insert(len(starts) if text_last else 0, text_start)
         steps = schedule(groups, starts, end=end, fps=fps)
     else:
         steps = [s for g in groups for s in g]
@@ -262,7 +270,9 @@ def drawing_steps(meta, text_lines, starts, duration, fps=30, draw_speed=1800, t
         if end is not None and natural:
             factor = max(0.05, end / natural)
             steps = [(k, d * factor, data) for k, d, data in steps]
-    return steps + [outro]
+    if outro:
+        steps.append(outro)
+    return steps
 
 
 def initial_pen(steps):
@@ -316,17 +326,20 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
             pix[(kind, e)] = (yk[bounds[e - 1]:bounds[e]], xk[bounds[e - 1]:bounds[e]])
 
     steps = drawing_steps(meta, text_lines, starts, duration, fps, draw_speed, travel_speed, color_time, hold)
-    sprite, tip = make_hand(W / 1080)
+    if SHOW_HAND:
+        sprite, tip = make_hand(W / 1080)
     karaoke = subtitles.Karaoke(words, W, H) if words else None
 
     writer = open_writer(out, W, H, fps, audio)
     t = 0.0
     frames_done = 0
-    pen = initial_pen(steps)
+    pen = initial_pen(steps) if SHOW_HAND else None
 
     def emit(pos):
         frame = canvas.copy()
-        overlay_hand(frame, sprite, tip, pos)
+        if SHOW_HAND and pos is not None:
+            wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
+            overlay_hand(frame, sprite, tip, pos + wobble)
         if karaoke:
             karaoke.draw(frame, frames_done / fps)
         writer.stdin.write(frame.tobytes())
@@ -376,7 +389,8 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
                     canvas[y0:y1, last_x:cx][sel] = target[y0:y1, last_x:cx][sel]
                     last_x = cx
                     # ngòi bút nhấp nhô lên xuống như đang viết từng chữ
-                    pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
+                    if SHOW_HAND:
+                        pen = np.array([cx, y0 + (y1 - y0) * (0.55 + 0.12 * math.sin(p * 60))], np.float32)
                 elif kind == "color":
                     x, y, w, h = data["bbox"]
                     yk, xk = pix.get(("color", data["id"]), (np.empty(0, int), np.empty(0, int)))
@@ -384,11 +398,11 @@ def render(job, out, fps=30, duration=None, draw_speed=1800, travel_speed=3000, 
                     new_ptr = int(np.searchsorted(yk, row, side="right"))
                     canvas[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]] = target[yk[color_ptr:new_ptr], xk[color_ptr:new_ptr]]
                     color_ptr = new_ptr
-                    zigzags = max(2, h / 70)
-                    pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
+                    if SHOW_HAND:
+                        zigzags = max(2, h / 70)
+                        pen = np.array([x + w * (0.5 + 0.42 * math.sin(p * 2 * math.pi * zigzags)), row], np.float32)
                 if n > 0:
-                    wobble = np.array([math.sin(frames_done * 0.7), math.cos(frames_done * 0.9)]) * 1.5
-                    emit(pen + wobble)
+                    emit(pen)
                     frames_done += 1
 
         # hiện nốt phần sót, giữ khung hình cuối
