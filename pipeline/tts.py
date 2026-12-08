@@ -32,8 +32,9 @@ VIENEU_CODEC = ROOT / "models" / "moss-codec"
 OMNIVOICE = ROOT / "models" / "omnivoice"
 OMNIVOICE_MODEL = "k2-fsa/OmniVoice"
 # Ghi các thiết lập thực gửi worker vào dấu WAV, theo mặc định OmniVoice 0.2.1.
+# num_step 16 thay 32: nhanh gấp 2 lần, người dùng nghe chất lượng tương đương (GĐ3, 2026-12-08).
 OMNIVOICE_GENERATION = {
-    "language": "vi", "normalize_text": False, "num_step": 32, "guidance_scale": 2.0,
+    "language": "vi", "normalize_text": False, "num_step": 16, "guidance_scale": 2.0,
     "t_shift": 0.1, "layer_penalty_factor": 5.0, "position_temperature": 5.0,
     "class_temperature": 0.0, "denoise": True, "preprocess_prompt": True,
     "postprocess_output": True, "audio_chunk_duration": 15.0, "audio_chunk_threshold": 30.0,

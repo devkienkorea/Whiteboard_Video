@@ -3,11 +3,11 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd3-omnivoice` · `/Users/hbm/Claude/Projects/whiteboard-video-gd3` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT** (NT-1–NT-5), R1–R2 đóng. Chờ người dùng nghe so sánh `num_step` và quyết định merge.
+- Bước / lượt / người giữ lượt · Lượt 4 Claude kiểm lại + nghiệm thu: **ĐẠT** (NT-1–NT-5), R1–R2 đóng. Người dùng chọn `num_step` 16 và duyệt merge.
 - SHA gốc · `ba9e4a1435a2d8710dbb0ec61fbb0ece0ff516ec`, xác nhận bằng `git rev-parse 819f182^`. SHA đầy đủ trong brief (`ba9e4a14a0d6cb87b38fc6b70f7c4cb2d1fa27f4`) không có trong repo.
 - SHA code đã review · `5cf9f638fc853004beb45c22c300f36b3b448b0e` (Codex lượt 1, bàn giao `aeb8e8c`). Claude xác nhận SHA gốc đúng là `ba9e4a1435a2…`, brief ghi nhầm.
 - SHA code đã kiểm · `3e84f0cad945f5def507b3fae667484baa456b0b` (Codex lượt 3).
-- Việc tiếp theo · Người dùng nghe `jobs/gd3-thu/nghe-step/` (step 32 và 16) rồi chọn; thu giọng mẫu thật cho `assets/voices/` (kèm `.txt`). Người dùng quyết định merge/push.
+- Việc tiếp theo · Người dùng thu giọng mẫu thật cho `assets/voices/` (kèm `.txt`). Push do người dùng quyết định.
 
 ## 1. Yêu cầu
 
@@ -182,6 +182,12 @@ Ghi backend, load/synth/toàn job, peak RSS, chênh swap/áp lực bộ nhớ t�
 **Quyết định Colab (đề xuất của Claude): không mở hồ sơ Colab.** MPS chạy ổn: peak RSS 5,0 GB, không tăng swap, áp lực bộ nhớ thấp. Với `num_step=32` (mặc định upstream), 10 cảnh × 30 từ ≈ 6 phút TTS, vượt ngân sách 5 phút khoảng 25%. Với `num_step=16`, ước 3 phút, nằm trong ngân sách. Chọn step sau khi người dùng nghe so sánh. Đổi step chỉ là sửa một hằng số trong `OMNIVOICE_GENERATION`, và giá trị này nằm trong dấu WAV.
 
 Còn mở, không chặn: (1) chất lượng clone giọng thật chờ người dùng thu mẫu; (2) chọn `num_step`; (3) VieNeu normalizer gặp Hangul thế nào là việc của GĐ4.
+
+### Lượt 5 · Người dùng chọn step + Claude chốt · 2026-12-08
+
+- Người dùng nghe `jobs/gd3-thu/nghe-step/` (3 câu, step 32 rồi 16) và chọn **Step 16**, duyệt merge (không push).
+- Claude đổi `OMNIVOICE_GENERATION["num_step"]` 32 → 16 (`pipeline/tts.py`), test dấu tham số trong `tests/test_omnivoice.py` đổi giá trị thử sang 32. 133 pytest đạt.
+- ASR step 16: Việt/Anh 142/150 (94,7%) ≥ 90%. Ca 1 Whisper nghe "mùng 8 tháng…" (thừa 1 token "mùng"). Bản step 32 lưu `jobs/gd3-thu/step32/asr.md`. Synth 17 ca 90,8 s.
 
 ## 5. Lỗi review
 

@@ -100,7 +100,7 @@ def test_dau_wav_phan_biet_dau_vao(omni, monkeypatch):
     assert inputs()["ref_text"] != base["ref_text"]
     sc["tts"]["speed"] = 1.1
     assert inputs()["speed"] != base["speed"]
-    monkeypatch.setitem(tts.OMNIVOICE_GENERATION, "num_step", 16)
+    monkeypatch.setitem(tts.OMNIVOICE_GENERATION, "num_step", 32)
     assert inputs()["generation"] != base["generation"]
     (root / "weights/model.safetensors").write_bytes(b"x2")
     assert inputs()["model_files"] != base["model_files"]
