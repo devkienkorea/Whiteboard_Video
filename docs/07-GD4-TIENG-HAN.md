@@ -3,10 +3,11 @@
 ## 0. Trạng thái
 
 - Nhánh / worktree · `codex/gd4-tieng-han` · `/Users/hbm/Claude/Projects/whiteboard-video-gd4` (Claude tạo từ `main`).
-- Bước / lượt / người giữ lượt · Lượt 1 Codex đã triển khai cả hai mốc. Claude nhận lượt review và đo M1.
+- Bước / lượt / người giữ lượt · Lượt 2 Claude review + đo M1 xong, mở R1–R5. Lượt 3: Codex sửa R1–R2. Song song, người dùng nghe đối chứng để chọn cách đọc.
+- SHA code đã review · `7c02f648b15e8f7a72e5d86f8f648afd0c724c1c` (Codex lượt 1).
 - SHA gốc · `0a505ff9199962b3d896e852e8c02a12fbea847d` (merge GĐ3 trên `main`).
 - SHA brief · `4cc61d11b1c75709fa553878f1552f98d6a03a7f`. SHA bàn giao ghi trong khối bàn giao của Codex.
-- Việc tiếp theo · Claude đối chiếu diff từ SHA gốc, chạy mục 4, ghi bằng chứng và lấy quyết định nghe.
+- Việc tiếp theo · Codex sửa R1–R2. Claude chốt cách đọc theo người dùng nghe, rồi kiểm lại trên M1.
 
 ## 1. Yêu cầu
 
@@ -168,7 +169,30 @@ ffmpeg -v error -i jobs/gd4-video/final.mp4 -f null -
 
 Bằng chứng cần ghi: `jobs/gd4-doi-chung/nghe.md`, hai báo cáo `jobs/gd2-thu/asr.md` và `jobs/gd3-thu/asr.md`, các `khung-han.png`, `timings.json`, hai video và kết luận NT-#. Ghi người dùng chọn phương án nào sau khi nghe. Nếu lựa chọn làm đổi phạm vi, ghi `CẦN USER` theo mục 1.
 
+### Lượt 2 · Claude review + đo M1 · 2026-12-08
+
+- So `0a505ff..7c02f64`. Cặp mẫu tạm GĐ3 nằm ở worktree GĐ3, brief ghi nhầm đường dẫn. Claude đã chép `ref.wav` và `ref.txt` sang `/Users/hbm/Claude/Projects/whiteboard-video/jobs/gd3-thu/`.
+- Pytest trên M1: 140 đạt.
+- **H4 tái hiện.**
+  - Chuẩn hoá VieNeu: `vieneu_transcript("Xin chào, 안녕하세요 các bạn.")` trả `'xin chào, các bạn.'`.
+  - Audio: Whisper tự nhận ngôn ngữ trên `ca-0N-h4.wav` nghe "hãy nói, đó là lời chào…". Chữ Hàn mất ở cả 3 ca.
+- **Đối chứng** (`tools/gd4_doi_chung.py`): 2 phút 49 giây cho 12 WAV, ở `jobs/gd4-doi-chung/` của worktree này. Whisper tự nhận ngôn ngữ nghe được âm Hàn ở cả 4 cách. Ví dụ ca 3:
+  - `nguyen-vi`: "Gamsa Midah"
+  - `tach-omni`: "cảm xa Mida"
+  - `tach-vieneu`: "Kamsa Midah"
+
+  VieNeu ở `tach-vieneu` ca 1 đọc "Seoul" thành "Sôn". Chọn cách đọc chờ người dùng nghe (NT-5).
+- **ASR không hồi quy (NT-6):**
+  - VieNeu 146/150 (97,3%), bằng GĐ2.
+  - OmniVoice 141/150 (94,0%). GĐ3 step 16 đạt 94,7%; chênh lệch nằm trong mức dao động lấy mẫu.
+- **Video fixture (NT-4)** dừng ở bước ③ với `NameError: name 'render' is not defined` (`pipeline/validity.py:128`), sau khi đã sinh xong 3 ảnh trong `jobs/gd4-video`. Đó là R1.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí | Mô tả và bằng chứng | Trạng thái |
 | --- | --- | --- | --- | --- |
+| R1 | CHẶN | `pipeline/validity.py:123-128` | `scene_config` gán `render["hangul_font"]` nhưng hàm không có biến `render`. Mọi cảnh có Hangul trong lời hoặc chữ đều lỗi `NameError` khi dựng (đã tái hiện trên M1, xem lượt 2). `scene_inputs` đã ghi font Hàn, nên chỉ cần bỏ khối này hoặc ghi vào `config`. Thêm pytest gọi `scene_config` và `scene_inputs` với cảnh có Hangul để không lọt lần nữa. | MỞ |
+| R2 | NÊN SỬA | `pipeline/tts.py:283,297` | Cách đọc và mẫu giọng Hàn chỉ đặt được qua biến môi trường. (a) `reading_segments` đọc `OMNIVOICE_MIXED_MODE` từ môi trường, nên dấu WAV phụ thuộc môi trường của tiến trình: UI và CLI chạy khác môi trường sẽ thay nhau đánh dấu cảnh là cũ. Đổi thành hằng số module `tts.OMNIVOICE_MIXED_MODE` (tạm để `"split"`; Claude đặt giá trị theo lựa chọn của người dùng). `tools/gd4_doi_chung.py` và test đổi hằng số này thay cho biến môi trường. (b) Cảnh VieNeu có Hangul với giọng mặc định chỉ chạy được khi đặt `OMNIVOICE_KO_VOICE`. Thêm đường dẫn mặc định `assets/voices/han.wav` (cần kèm `.txt`), biến môi trường vẫn được ưu tiên. Lỗi tiếng Việt ghi rõ đặt file ở đâu. | MỞ |
+| R3 | GÓP Ý | `pipeline/tts.py` `reading_segments` | Chữ số dính Hangul (`2026서울`) thuộc đoạn Việt nên đọc theo tiếng Việt. Kiểu đếm `3개` cũng sẽ đọc số bằng tiếng Việt. Chấp nhận được ở GĐ4; ghi vào mục vấn đề đã biết. | MỞ |
+| R4 | GÓP Ý | `pipeline/align.py` `_align_mixed` | Cách đọc nguyên câu gợi ý Whisper bằng token gốc, chưa chuẩn hoá như `text_doc`, nên số và ngày trong câu trộn sẽ khớp kém. Chỉ cần sửa nếu người dùng chọn đọc nguyên câu. | MỞ |
+| R5 | GÓP Ý | `tts.OMNIVOICE_GENERATION` | Bỏ `language` khỏi cấu hình sinh và chuyển sang từng đoạn, nên dấu của mọi cảnh OmniVoice cũ đổi và các cảnh này dựng lại một lần. Chấp nhận được; ghi vào lượt. | MỞ |
