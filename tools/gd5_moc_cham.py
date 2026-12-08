@@ -10,7 +10,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import cv2
 import numpy as np
 
-from pipeline import render, scene, validity
+from pipeline import render, scene, strokes, validity
 from pipeline.script_llm import CUE_GAP
 
 FPS = 30
@@ -31,7 +31,7 @@ def close_cues(rows):
     return any(b - a < CUE_GAP for a, b in zip(tokens, tokens[1:]))
 
 
-def export_frames(d, out, rows):
+def export_frames(d, out, rows, contacts):
     video = d / "scene.mp4"
     last = int(subprocess.check_output([
         "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames",
@@ -40,6 +40,16 @@ def export_frames(d, out, rows):
     frames = {"dau": 0, "cuoi": last}
     frames.update({f"cue_{i}": min(last, round(r["seconds"] * FPS))
                    for i, r in enumerate(rows, 1) if r["seconds"] is not None})
+    for i, row in enumerate(rows[1:], 2):
+        e = row["element"]
+        if row["merged_into"]:
+            if row["seconds"] is not None and round(row["seconds"] * FPS) > 0:
+                frames[f"gop_truoc_cue_{i}"] = min(last, round(row["seconds"] * FPS) - 1)
+            print(f"{d.name} | Vật {i} gộp vào nhóm {row['merged_into']}, không có khung trước lượt riêng")
+        elif e in contacts and contacts[e] > 0:
+            frames[f"truoc_cham_{i}"] = min(last, round(contacts[e] * FPS) - 1)
+        else:
+            print(f"{d.name} | Vật {i} không có khung trước mốc chạm")
     out.mkdir(parents=True, exist_ok=True)
     for label, n in frames.items():
         subprocess.run(["ffmpeg", "-v", "error", "-y", "-i", str(video), "-vf", f"select=eq(n\\,{n})",
@@ -55,10 +65,29 @@ def split_ink_stats(ink, labels):
     return int(np.count_nonzero(counts >= 2)), int(np.maximum(counts - 1, 0).sum())
 
 
+def misplaced_color_stats(d, ink, labels, meta):
+    """Đếm mảng và pixel mang nhãn khác với phần riêng trong khung chồng."""
+    regions = meta.get("regions")
+    if not regions:
+        return 0, 0
+    img = cv2.imread(str(d / "image.png"), cv2.IMREAD_UNCHANGED)
+    h, w = img.shape[:2]
+    _, to_canvas = strokes._fit(img, *meta["canvas"], meta["box"])
+    rects = [(*to_canvas(x0 * w, y0 * h), *to_canvas(x1 * w, y1 * h)) for x0, y0, x1, y1 in regions]
+    color = cv2.imread(str(d / "color.png"))
+    parts, anchors = strokes.overlap_parts(rects, strokes.content_mask(color) & (ink == 0))
+    merged = {int(child): parent for child, parent in meta.get("merged_elements", {}).items()}
+    for child, parent in merged.items():
+        anchors[anchors == child] = parent
+    expected = anchors[parts]
+    mismatch = (expected > 0) & (expected != labels)
+    return np.unique(parts[mismatch]).size, int(mismatch.sum())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("job", type=Path)
-    ap.add_argument("--frames", type=Path, help="thư mục lưu PNG đầu cảnh, tại cue và cuối cảnh")
+    ap.add_argument("--frames", type=Path, help="thư mục lưu PNG đầu cảnh, tại cue, trước mốc chạm và cuối cảnh")
     ap.add_argument("--legacy-render", type=Path, help="render.py của bản đã dựng, dùng khi đo video cũ")
     args = ap.parse_args()
     legacy = None
@@ -74,6 +103,7 @@ def main():
     if not dirs:
         ap.error("Không tìm thấy cảnh trong job")
     split_counts = []
+    color_counts = []
     for d in dirs:
         sc = validity.read_json(d / "scene.json")
         meta = validity.read_json(d / "strokes.json")
@@ -83,6 +113,7 @@ def main():
         ink = cv2.imread(str(d / "ink.png"), cv2.IMREAD_GRAYSCALE)
         labels = cv2.imread(str(d / "labels.png"), cv2.IMREAD_UNCHANGED)
         split_counts.append((d.name, *split_ink_stats(ink, labels)))
+        color_counts.append((d.name, *misplaced_color_stats(d, ink, labels, meta)))
         rows = scene.cue_rows(sc, meta, words, ink, labels)
         starts = scene.cue_starts(meta, rows, validity.RENDER_LEAD)
         text = sc.get("text", "").strip()
@@ -113,11 +144,14 @@ def main():
             times = ["—" if t is None else f"{t:.3f}" for t in (cue, touch, delta)]
             print(" | ".join([d.name, row["object"] or "—", row["cue"], *times, result]))
         if args.frames:
-            export_frames(d, args.frames, rows)
+            export_frames(d, args.frames, rows, contacts)
 
     print("Cảnh | Mảng mực bị chia | Nhãn vượt quá một trên các mảng")
     for name, count, extra in split_counts:
         print(f"{name} | {count} | {extra}")
+    print("Cảnh | Mảng màu sai nhãn | Pixel màu sai nhãn")
+    for name, count, pixels in color_counts:
+        print(f"{name} | {count} | {pixels}")
 
 
 if __name__ == "__main__":

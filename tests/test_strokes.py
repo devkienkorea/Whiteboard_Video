@@ -52,3 +52,16 @@ def test_net_lien_tay_ve_cung_nguoi_va_giu_net_roi_cua_vat_nho():
     assert "merged_elements" not in meta
     assert meta["elements"][1]["strokes"]
     assert max(x for s in meta["elements"][0]["strokes"] for x, _ in s) > 900
+
+
+def test_gop_khung_chong_lon_khi_cat_mang_mau_va_thieu_phan_rieng():
+    img = np.full((400, 400, 3), 255, np.uint8)
+    cv2.rectangle(img, (130, 40), (270, 355), (240, 120, 10), -1)
+    cv2.rectangle(img, (130, 40), (270, 355), (0, 0, 0), 6)
+    cv2.line(img, (45, 180), (130, 180), (0, 0, 0), 6)
+    # Khung ngang cắt qua phần lớn mảng xanh và chỉ có nét mực ở phần riêng.
+    regions = [[0.30, 0.07, 0.70, 0.92], [0.10, 0.14, 0.60, 0.80]]
+    _, _, labels, meta = strokes.extract(img, regions=regions)
+    assert meta["merged_elements"] == {2: 1}
+    assert not meta["elements"][1]["strokes"]
+    assert set(np.unique(labels)) == {0, 1}

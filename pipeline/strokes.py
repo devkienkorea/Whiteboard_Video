@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
-EXTRACTION_VERSION = 1
+EXTRACTION_VERSION = 2
 
 # (dy, dx) — 4 hướng trước để khi dò nét ưu tiên đi thẳng, không cắt chéo
 NEIGHBORS = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
@@ -215,6 +215,37 @@ def snap_to_parts(owner, mask, share=0.6):
     return np.where(mask, np.where(ok[comp], best[comp], owner), 0).astype(np.int32)
 
 
+def overlap_parts(rects, color_px):
+    """Mảng màu liền và phiếu từ phần chỉ nằm trong đúng một khung chồng."""
+    exclusive = np.zeros(color_px.shape, np.int32)
+    coverage = np.zeros(color_px.shape, np.uint8)
+    overlapping = set()
+    h, w = color_px.shape
+    for e, (x0, y0, x1, y1) in enumerate(rects, 1):
+        if any(min(x1, a1) > max(x0, a0) and min(y1, b1) > max(y0, b0)
+               for j, (a0, b0, a1, b1) in enumerate(rects, 1) if e != j):
+            overlapping.add(e)
+        x0, y0 = max(0, int(np.ceil(x0))), max(0, int(np.ceil(y0)))
+        x1, y1 = min(w, int(x1) + 1), min(h, int(y1) + 1)
+        if x1 <= x0 or y1 <= y0:
+            continue
+        coverage[y0:y1, x0:x1] += 1
+        exclusive[y0:y1, x0:x1] = e
+    exclusive[coverage != 1] = 0
+    n, parts, stats, _ = cv2.connectedComponentsWithStats(color_px.astype(np.uint8), connectivity=8)
+    k = len(rects) + 1
+    votes = np.bincount((parts * k + exclusive)[color_px], minlength=n * k).reshape(n, k)
+    votes[:, 0] = 0
+    anchors = votes.argmax(axis=1)
+    support = votes.max(axis=1)
+    # Bỏ đốm và phiếu sát mép quá nhỏ. Nếu hai khung cùng có phần riêng đáng kể thì giữ cách gán cũ.
+    reliable = (stats[:, cv2.CC_STAT_AREA] >= 100) & (support >= 0.05 * stats[:, cv2.CC_STAT_AREA])
+    reliable &= support >= 0.8 * votes.sum(axis=1)
+    anchors[~reliable | ~np.isin(anchors, list(overlapping))] = 0
+    anchors[0] = 0
+    return parts, anchors
+
+
 def keep_attached_ink(owner, ink, rects):
     """Trả mực nối ra khung lớn đã vẽ trước về vật lớn khi khung nhỏ chủ yếu nằm bên trong."""
     _, components = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
@@ -266,19 +297,50 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
         rects = [(*to_canvas(x0 * iw, y0 * ih), *to_canvas(x1 * iw, y1 * ih)) for x0, y0, x1, y1 in regions]
         owner = region_owner(rects, W, H)
         attached = keep_attached_ink(owner, ink_soft, rects)
-        # mỗi nét theo khung chứa phần lớn điểm của nó; mực quanh nét mang nhãn của nét → khớp đường bút khi render
-        path_elem, by_stroke = [], np.zeros((H, W), np.int32)
+        color_px = nonwhite & ~ink_soft
+        parts, anchors = overlap_parts(rects, color_px)
+        base_color = snap_to_parts(owner, color_px)
+        anchored = anchors[parts]
+        # Chỉ can thiệp khi mảng có phần được gán sang khung khác.
+        conflicts = (anchored > 0) & (base_color > 0) & (base_color != anchored)
+        # Khung thiếu mảng màu riêng và cắt qua mảng của vật khác: không đủ căn cứ
+        # để chia nét viền của cả cụm. Gộp cặp về vật được vẽ trước.
+        groups = np.arange(len(rects) + 1)
+
+        def merge(a, b):
+            first, second = sorted((groups[a], groups[b]))
+            groups[groups == second] = first
+
+        supported = set(anchors) - {0}
+        for a, b in np.unique(np.column_stack((anchored[conflicts], base_color[conflicts])), axis=0):
+            if b not in supported and np.count_nonzero(conflicts & (anchored == a) & (base_color == b)) >= 100:
+                merge(a, b)
+
+        changed_parts = np.unique(parts[conflicts])
+        nearby = cv2.dilate(np.where(np.isin(parts, changed_parts), anchored, 0).astype(np.uint16),
+                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (brush * 2 + 1,) * 2))
+        path_elem = []
         for p in paths:
             ys_, xs_ = np.array(p).T
-            e = int(np.bincount(owner[ys_, xs_]).argmax())
-            path_elem.append(e)
-            cv2.polylines(by_stroke, [np.stack([xs_, ys_], 1).astype(np.int32)], False, e, thickness=brush)
+            votes = np.bincount(owner[ys_, xs_])
+            # Nét kề mảng bị cắt đi cùng mảng nếu mảng áp đảo dọc theo nét.
+            adjacent = nearby[ys_, xs_]
+            hits = np.bincount(adjacent[adjacent > 0])
+            if hits.size and hits.max() >= len(p) / 2:
+                votes = hits
+            path_elem.append(int(votes.argmax()))
+
         for child, parent in attached.items():
             if child not in path_elem:
-                merged[child] = parent
-                owner[owner == child] = parent
-        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, owner), 0)
-        labels += snap_to_parts(owner, nonwhite & ~ink_soft)
+                merge(child, parent)
+        merged = {e: int(g) for e, g in enumerate(groups) if e != g}
+        path_elem = groups[path_elem].tolist()
+        by_stroke = np.zeros((H, W), np.int32)
+        for p, e in zip(paths, path_elem):
+            cv2.polylines(by_stroke, [np.array(p, np.int32)[:, ::-1].copy()], False, e, thickness=brush)
+        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, groups[owner]), 0)
+        fill = np.where(anchored > 0, anchored, base_color)
+        labels += groups[fill]
         n_total = len(rects)
     else:
         labels, n_total = group_by_distance(ink_hard, ink_soft, nonwhite, group_px)
