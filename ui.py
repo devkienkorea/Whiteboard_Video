@@ -80,7 +80,7 @@ def status(job):
     if not job:
         return "Chọn job có sẵn hoặc viết kịch bản cho chủ đề mới."
     job = JOBS / job
-    label = {"missing": "–", "stale": "cũ, cần dựng lại", "ok": "✓"}
+    label = {"missing": "Chưa dựng", "stale": "cũ, cần dựng lại", "ok": "Đã dựng"}
     rows = ["| Cảnh | Ảnh | Video cảnh |", "|---|---|---|"]
     for i in range(len(mv.load_script(job)["scenes"])):
         has_img = (mv.scene_dir(job, i) / "image.png").exists()

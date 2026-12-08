@@ -6,6 +6,7 @@
 Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề karaoke + nhạc nền: `make_video.py "<chủ đề>"` → `jobs/<slug>/final.mp4` (~15 phút/video 7 cảnh trong lần kiểm trước). Tính đến 08/12, Codex và Claude đã thiết lập quy trình bàn giao theo SHA, Claude đã nạp skill và đồng bộ mục thiết lập lên trang tiến độ.
 
 ## Đã xong
+- [x] **Thí điểm Claude điều phối · hồ sơ 01** (2026-12-08). Cột **Video cảnh** trong `ui.status()` ghi **Chưa dựng** / **cũ, cần dựng lại** / **Đã dựng**, thêm test `test_bang_trang_thai_ghi_chu`. Codex nghiệm thu ĐẠT tại `8b2dedb6` (51 pytest đạt, R1 góp ý đã đóng). Đo được: 3 lượt Codex 124 giây, ~449k token đầu vào (74% cache), ~11 phút cả vòng, 3 lần người dùng can thiệp, 0 lần chuyển báo cáo tay. Sandbox `read-only` chặn pytest của Codex → nhánh `claude/codex-sandbox-pytest` đổi sang `workspace-write` (chỉ ghi snapshot tạm + TMPDIR, không mạng). Chi tiết: `docs/01-TRANG-THAI-VIDEO-CANH.md`. Chưa merge.
 - [x] **Thiết lập Claude điều phối Codex qua CLI** (2026-12-08). Script `tools/codex_handoff.py` lập plan/review từ snapshot Git chỉ đọc, trả JSON và số liệu thời gian/token. Review kiểm SHA plan và nội dung đã duyệt. Đã chạy lượt plan thật trên repo tạm (45,29 giây, 170.404 token đầu vào tính cộng dồn gồm 131.840 cache, 1.562 token đầu ra), kiểm luồng review bằng CLI giả lập và chạy pytest 50 ca đạt. Chưa chạy thí điểm UI thật. Đã đồng bộ lên trang tiến độ (document `claude-orchestrates-codex`). Sau review của Claude: lệnh mẫu dùng interpreter repo gốc (worktree không có `.venv`), prompt Codex có lệnh pytest không ghi file (đã thử trên clone chỉ đọc: 50 đạt), NT-1 của hồ sơ 01 kiểm bằng pytest `ui.status()`.
 - [x] **Thiết lập bàn giao Codex–Claude theo Simdesk** (2026-12-08). Hai agent dùng chung `AGENTS.md` và skill `plan-implement-review`. Mỗi việc theo quy trình có hồ sơ kế hoạch, lượt sửa, lỗi review và bằng chứng nghiệm thu theo SHA. Claude đã đồng bộ lên trang tiến độ (document `codex-claude-handoff`, phiên bản 1). Sau review, ghi đúng bộ tool `claude-artifacts` và làm rõ quyền commit local theo lượt.
 - [x] **Khảo sát ElevenLabs và video dài** (2026-12-08): Flash v2.5 hỗ trợ tiếng Việt, Multilingual v2 không có trong danh sách tiếng Việt. Chưa gọi API. Ghép 28 clip có sẵn bằng cắt thẳng, chuẩn âm lượng và xuất được 199,03 giây. Chuyển cảnh mặc định lỗi khởi tạo VideoToolbox -12908 ngay cả với 2 clip trong phiên kiểm tra. Qwen vẫn giới hạn 8 cảnh, 45 từ/cảnh.
@@ -76,7 +77,7 @@ Pipeline 7 bước đã chạy trọn đầu–cuối, gồm cả phụ đề ka
 - Bước nào đã có file thì bỏ qua → sửa `script.json` / xoá `image.png` để làm lại đúng phần đó.
 
 ## Việc tiếp theo
-- [ ] Thí điểm Claude điều phối theo `docs/01-TRANG-THAI-VIDEO-CANH.md`: Claude chốt plan trên nhánh tính năng, trình người dùng duyệt SHA rồi đo đủ vòng làm–review và số lần can thiệp.
+- [ ] Người dùng quyết định merge `claude/codex-sandbox-pytest` và `claude/trang-thai-video-canh` vào `main`.
 Danh sách đầy đủ + trạng thái: https://claude.ai/artifact/Y75QUxinA8UCLqAWrZL1ns
 <!-- TODO: điền mục tiêu tiếp theo, ví dụ: chất lượng ảnh, nhạc nền, hiển thị phụ đề, UI... -->
 - [ ] Thiết kế nhập kịch bản whiteboard đã duyệt, giữ nguyên lời thoại và thứ tự cảnh, bỏ bước Qwen viết lại. Với brief tin tức, cần quy trình dựng riêng dùng footage và ảnh nguồn thật.
