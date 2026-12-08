@@ -2,7 +2,7 @@
 
 ## 0. Trạng thái
 
-- Bước hiện tại · Review 1 ĐẠT, Claude đã sửa góp ý R1, chờ Codex review 2 đóng R1.
+- Bước hiện tại · Codex nghiệm thu ĐẠT tại `8b2dedb637a5d93cb7b529649c47af35290667a5` (2026-12-08). Chờ người dùng quyết định merge.
 - Nhánh dự kiến · `claude/trang-thai-video-canh`.
 - SHA gốc · `ba299e2e606a3de65175301427bda24b7532af1d` (`main`).
 - Worktree · `/Users/hbm/Claude/Projects/whiteboard-video-trang-thai-video-canh`.
@@ -81,12 +81,28 @@ Thí điểm điều phối đạt khi JSON của lượt review chứa đúng S
 - R1 · ĐÃ SỬA: `test_bang_trang_thai_ghi_chu` đặt mtime cố định cho `image.png`, `scene.json` (1e9) và `scene.mp4` (2e9) của cảnh 2–3, không còn phụ thuộc đồng hồ hệ thống.
 - Pytest cùng lệnh trong worktree: 51 đạt, 0 hỏng, 0 bỏ qua.
 
+### Lượt review 2 Codex · 2026-12-08
+
+- SHA gốc `ba299e2e606a3de65175301427bda24b7532af1d` → SHA bàn giao `8b2dedb637a5d93cb7b529649c47af35290667a5`, plan đã duyệt `6188c4bc00456ae17353de8516a2776c87896df6`.
+- Codex · 39,11 giây; 190.177 token đầu vào (gồm 147.456 cache), 1.298 token đầu ra (20 suy luận).
+- Kết luận Codex (nguyên văn) · "ĐẠT nghiệm thu lượt 2 cho commit `8b2dedb637a5d93cb7b529649c47af35290667a5` theo `docs/01-TRANG-THAI-VIDEO-CANH.md`. Codex đã review diff từ `ba299e2e606a3de65175301427bda24b7532af1d`, đóng R1 và xác nhận cả hai tiêu chí nghiệm thu đều đạt. Snapshot vẫn ở đúng HEAD và trạng thái Git sạch."
+- Không lỗi mới. Can thiệp người dùng · 0.
+
 ## 5. Lỗi review
 
 | Mã | Mức | Vị trí và bằng chứng | Trạng thái |
 | --- | --- | --- | --- |
-| R1 | GÓP Ý | `tests/test_scene_state.py:97`, `:100` · mtime ảnh và `scene.json` cảnh 3 lấy từ đồng hồ hệ thống, video cố định `2e9`; đồng hồ vượt mốc thì cảnh 3 bị nhận là cũ | ĐÃ SỬA (Claude), chờ Codex đóng |
+| R1 | GÓP Ý | `tests/test_scene_state.py:97`, `:100` · mtime ảnh và `scene.json` cảnh 3 lấy từ đồng hồ hệ thống, video cố định `2e9`; đồng hồ vượt mốc thì cảnh 3 bị nhận là cũ | ĐÓNG (Codex, review 2 tại `8b2dedb6`) |
 
 ## 6. Nghiệm thu
 
 Ghi kết quả từng NT-# tại SHA được review, tổng thời gian/token có số liệu và số lần người dùng phải chuyển báo cáo thủ công.
+
+- SHA nghiệm thu · `8b2dedb637a5d93cb7b529649c47af35290667a5`. Kết luận · **ĐẠT**.
+- NT-1 · ĐẠT. `test_bang_trang_thai_ghi_chu` khớp nguyên văn 3 hàng (Codex tự chạy).
+- NT-2 · ĐẠT. `PYTHONDONTWRITEBYTECODE=1 /Users/hbm/Claude/Projects/whiteboard-video/.venv/bin/python -m pytest -q -p no:cacheprovider`: 51 đạt, 0 hỏng, 0 bỏ qua (Claude và Codex chạy độc lập).
+- Lỗi review · R1 (GÓP Ý) đã đóng. Không có lỗi CHẶN hay NÊN SỬA.
+- Tổng Codex · 3 lượt (plan + 2 review), 123,96 giây; 448.594 token đầu vào (gồm 331.776 cache), 3.970 token đầu ra. Claude triển khai + sửa ~6 phút; token Claude không có số liệu. Toàn vòng từ lượt plan tới nghiệm thu ~11 phút thời gian thực, gồm thời gian chờ người dùng.
+- Can thiệp người dùng · 3 (giao chạy, duyệt plan, chọn sandbox `workspace-write`). Chuyển báo cáo thủ công · 0.
+- Thí điểm điều phối đạt: JSON review chứa đúng SHA, kết luận NT-#, quyết định R# và số giây mỗi lượt.
+- Còn mở · nhánh `claude/codex-sandbox-pytest` (`86cf5857`, đổi sandbox Codex) cần người dùng quyết định merge cùng hoặc trước nhánh này. Chưa có ảnh Gradio (bằng chứng phụ).
