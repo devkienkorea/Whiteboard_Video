@@ -163,3 +163,25 @@ def test_render_giu_du_net_o_khung_cuoi(tmp_path, monkeypatch):
     assert np.all(frames[14][labels == 2] > 0)
     assert np.any(frames[15][labels == 2] == 0)
     assert np.all(frames[-1][labels > 0] == 0)
+
+
+def test_cue_vat_da_gop_khong_gioi_han_lich_nhom_truoc():
+    path = [[10, 10], [110, 10]]
+    meta = {"canvas": [1080, 1920], "elements": [element(1, path), element(2, None)],
+            "merged_elements": {"2": 1}}
+    sc = {"cues": ["người", "cốc"], "objects": ["person", "cup"]}
+    words = [{"word": "người", "start": 0.0}, {"word": "cốc", "start": 0.4}]
+    ink = np.zeros((2, 2), np.uint8)
+    rows = scene.cue_rows(sc, meta, words, ink, ink)
+    assert rows[1]["merged_into"] == 1
+    assert "đã gộp" in rows[1]["warning"]
+    assert scene.cue_starts(meta, rows, 0) == [0, None]
+
+
+def test_dem_mang_muc_bi_chia():
+    from tools.gd5_moc_cham import split_ink_stats
+
+    ink = np.array([[1, 0, 0, 1], [0, 1, 0, 1], [0, 1, 0, 0]], np.uint8)
+    labels = np.array([[1, 0, 0, 2], [0, 2, 0, 2], [0, 3, 0, 0]], np.uint16)
+    assert split_ink_stats(ink, labels) == (1, 2)
+    assert split_ink_stats(ink * 0, labels) == (0, 0)

@@ -18,6 +18,8 @@ import cv2
 import numpy as np
 from skimage.morphology import skeletonize
 
+EXTRACTION_VERSION = 1
+
 # (dy, dx) — 4 hướng trước để khi dò nét ưu tiên đi thẳng, không cắt chéo
 NEIGHBORS = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
 
@@ -213,6 +215,29 @@ def snap_to_parts(owner, mask, share=0.6):
     return np.where(mask, np.where(ok[comp], best[comp], owner), 0).astype(np.int32)
 
 
+def keep_attached_ink(owner, ink, rects):
+    """Trả mực nối ra khung lớn đã vẽ trước về vật lớn khi khung nhỏ chủ yếu nằm bên trong."""
+    _, components = cv2.connectedComponents(ink.astype(np.uint8), connectivity=8)
+    merged_candidates = {}
+    for child, (x0, y0, x1, y1) in enumerate(rects, 1):
+        area = (x1 - x0) * (y1 - y0)
+        if area <= 0:
+            continue
+        for parent, (a0, b0, a1, b1) in enumerate(rects[:child - 1], 1):
+            parent_area = (a1 - a0) * (b1 - b0)
+            overlap = max(0, min(x1, a1) - max(x0, a0)) * max(0, min(y1, b1) - max(y0, b0))
+            # Chỉ xét vật nhỏ: hai khung lớn có thể là hai vật riêng chạm nhau.
+            if overlap <= area / 2 or parent_area < 4 * area:
+                continue
+            reaches_parent = np.unique(components[ink & (owner == parent)])
+            attached = ink & (owner == child) & np.isin(components, reaches_parent)
+            if attached.any():
+                owner[attached] = parent
+                merged_candidates[child] = parent
+                break
+    return merged_candidates
+
+
 def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_px=12, min_area=12, regions=None):
     """regions: khung [x0, y0, x1, y1] (tỉ lệ 0–1 theo ảnh gốc) của từng vật thể, theo thứ tự vẽ →
     mỗi khung thành 1 vật thể. Không có thì gom nét gần nhau, vẽ từ trên xuống, trái sang."""
@@ -235,10 +260,12 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
     # đã nằm trong nét chính, cọ quét qua rồi; còn sót thì render hiện nốt khi xong vật thể
     paths = [p for p in trace_skeleton(skel) if len(p) >= max(3, brush * 0.75)]
 
+    merged = {}
     if regions:
         ih, iw = img.shape[:2]
         rects = [(*to_canvas(x0 * iw, y0 * ih), *to_canvas(x1 * iw, y1 * ih)) for x0, y0, x1, y1 in regions]
         owner = region_owner(rects, W, H)
+        attached = keep_attached_ink(owner, ink_soft, rects)
         # mỗi nét theo khung chứa phần lớn điểm của nó; mực quanh nét mang nhãn của nét → khớp đường bút khi render
         path_elem, by_stroke = [], np.zeros((H, W), np.int32)
         for p in paths:
@@ -246,7 +273,12 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
             e = int(np.bincount(owner[ys_, xs_]).argmax())
             path_elem.append(e)
             cv2.polylines(by_stroke, [np.stack([xs_, ys_], 1).astype(np.int32)], False, e, thickness=brush)
-        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, owner), 0) + snap_to_parts(owner, nonwhite & ~ink_soft)
+        for child, parent in attached.items():
+            if child not in path_elem:
+                merged[child] = parent
+                owner[owner == child] = parent
+        labels = np.where(ink_soft, np.where(by_stroke > 0, by_stroke, owner), 0)
+        labels += snap_to_parts(owner, nonwhite & ~ink_soft)
         n_total = len(rects)
     else:
         labels, n_total = group_by_distance(ink_hard, ink_soft, nonwhite, group_px)
@@ -294,6 +326,8 @@ def extract(img, W=1080, H=1920, box=(0.05, 0.10, 0.90, 0.62), ink_v=110, group_
         })
 
     meta = {"canvas": [W, H], "box": list(box), "brush": brush, "elements": elements}
+    if merged:
+        meta["merged_elements"] = merged
     return color, (ink_soft * 255).astype(np.uint8), labels.astype(np.uint16), meta
 
 

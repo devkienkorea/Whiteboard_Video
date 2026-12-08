@@ -90,6 +90,7 @@ def cue_rows(sc, meta, words, ink, labels):
     counts = strokes.ink_counts(ink, labels) if elements else []
     boxes = sc.get("regions")
     objects = sc.get("objects", [])
+    merged = {int(child): parent for child, parent in meta.get("merged_elements", {}).items()}
     rows, after, group = [], 0.0, 0
     for i, cue in enumerate(sc.get("cues", [])):
         obj = objects[i] if i < len(objects) else ""
@@ -105,16 +106,18 @@ def cue_rows(sc, meta, words, ink, labels):
         e = el["id"] if el else None
         pixels = int(counts[e]) if e is not None and e < len(counts) else 0
         warning = None
-        if cue and (el is None or not strokes.drawable_region(box, el, pixels, meta["canvas"])):
+        if e in merged:
+            warning = f"đã gộp nét liền vào nhóm {merged[e]}, cue này không có lượt vẽ riêng"
+        elif cue and (el is None or not strokes.drawable_region(box, el, pixels, meta["canvas"])):
             warning = "thiếu nét (không có khung/đường vẽ hoặc vùng quá nhỏ)"
         rows.append({"cue": cue, "object": obj, "token": idx, "seconds": t, "element": e,
-                     "ink_pixels": pixels, "warning": warning})
+                     "ink_pixels": pixels, "warning": warning, "merged_into": merged.get(e)})
     return rows
 
 
 def cue_starts(meta, rows, lead):
     times = {row["element"]: max(0.0, row["seconds"] - lead)
-             for row in rows if row["seconds"] is not None}
+             for row in rows if row["seconds"] is not None and not row.get("merged_into")}
     return [times.get(el["id"]) for el in meta["elements"]]
 
 
@@ -148,10 +151,12 @@ def run(scene_path, lead=LEAD, *, timings=None):
     found = [(c, r) for c, r in zip(cues, sc.get("regions") or []) if r]
     regions = [r for _, r in found] or None
     old = json.loads(meta_path.read_text()) if meta_path.exists() else {}
-    if (not old or old.get("image_sha256") != image_sha256
+    if (old.get("extraction_version") != strokes.EXTRACTION_VERSION
+            or old.get("image_sha256") != image_sha256
             or old.get("box", list(BOX)) != box or old.get("regions") != regions):
         color, ink, labels, meta = strokes.extract(cv2.imread(str(image), cv2.IMREAD_UNCHANGED), box=box,
                                                    regions=regions)
+        meta["extraction_version"] = strokes.EXTRACTION_VERSION
         meta["regions"] = regions
         meta["image_sha256"] = image_sha256
         cv2.imwrite(str(job / "color.png"), color)
@@ -186,6 +191,8 @@ def run(scene_path, lead=LEAD, *, timings=None):
             print(f"  ! {msg}")
         if cue and t is None:
             print(f"  ! không tìm thấy cụm '{cue}' trong lời đọc → vẽ ngay sau vật trước")
+        if row["merged_into"]:
+            continue
         print(f"    vật thể {row['object'] or '-'}: {cue or '-'} → "
               f"{'%.2fs' % max(0.0, t - lead) if t is not None else 'nối tiếp'}")
     if timings is not None and warnings:

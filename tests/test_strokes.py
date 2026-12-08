@@ -35,3 +35,20 @@ def test_chia_theo_khung_dung_thu_tu():
     assert meta["elements"][2]["strokes"] == []  # vẫn giữ chỗ để cue thứ 3 khớp đúng vật thể
     red = (color[:, :, 2] > 150) & (color[:, :, 0] < 80)
     assert (labels[red] == 2).mean() > 0.99  # màu tô theo đúng vật thể
+
+
+def test_net_lien_tay_ve_cung_nguoi_va_giu_net_roi_cua_vat_nho():
+    img = np.full((300, 300, 3), 255, np.uint8)
+    cv2.rectangle(img, (40, 65), (150, 245), (0, 0, 0), 6)
+    cv2.line(img, (150, 160), (205, 160), (0, 0, 0), 6)
+    regions = [[0.1, 0.15, 0.72, 0.85], [0.50, 0.39, 0.77, 0.62]]
+    _, _, _, meta = strokes.extract(img, regions=regions)
+    assert meta["merged_elements"] == {2: 1}
+    assert max(x for s in meta["elements"][0]["strokes"] for x, _ in s) > 950
+    assert not meta["elements"][1]["strokes"]
+
+    cv2.circle(img, (206, 130), 8, (0, 0, 0), 4)
+    _, _, _, meta = strokes.extract(img, regions=regions)
+    assert "merged_elements" not in meta
+    assert meta["elements"][1]["strokes"]
+    assert max(x for s in meta["elements"][0]["strokes"] for x, _ in s) > 900

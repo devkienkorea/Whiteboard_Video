@@ -162,6 +162,7 @@ def voice_inputs(sc):
 
 def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
     from pipeline.render import SHOW_HAND
+    from pipeline.strokes import EXTRACTION_VERSION
 
     strokes = d / "strokes.json"
     render = {"version": 4, "lead": lead, "show_hand": SHOW_HAND}
@@ -176,6 +177,7 @@ def scene_inputs(d, sc, wav, lead=RENDER_LEAD):
     return {"voice": wav, "image_sha256": digest(d / sc["image"]), "narration": sc["narration"],
             "cues": sc.get("cues", []), "objects": sc.get("objects", []), "regions": sc.get("regions"),
             "text": sc.get("text", "").strip(), "style": sc.get("style", "color"),
+            "strokes_version": EXTRACTION_VERSION,
             "strokes_sha256": digest(strokes) if strokes.is_file() else None,
             "render": render}
 

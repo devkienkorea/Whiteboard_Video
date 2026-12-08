@@ -8,6 +8,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import cv2
+import numpy as np
 
 from pipeline import render, scene, validity
 from pipeline.script_llm import CUE_GAP
@@ -45,6 +46,15 @@ def export_frames(d, out, rows):
                         "-frames:v", "1", str(out / f"{d.name}_{label}.png")], check=True)
 
 
+def split_ink_stats(ink, labels):
+    """Đếm mảng mực liên thông 8 hướng có nhiều nhãn và tổng số nhãn vượt quá một."""
+    _, components = cv2.connectedComponents((ink > 0).astype(np.uint8), connectivity=8)
+    valid = (components > 0) & (labels > 0)
+    pairs = np.unique(np.column_stack((components[valid], labels[valid])), axis=0)
+    counts = np.bincount(pairs[:, 0])
+    return int(np.count_nonzero(counts >= 2)), int(np.maximum(counts - 1, 0).sum())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("job", type=Path)
@@ -63,14 +73,17 @@ def main():
     dirs = sorted(args.job.glob("scene_*"))
     if not dirs:
         ap.error("Không tìm thấy cảnh trong job")
+    split_counts = []
     for d in dirs:
         sc = validity.read_json(d / "scene.json")
         meta = validity.read_json(d / "strokes.json")
         words = validity.read_json(d / "words.json")
         if isinstance(words, dict):
             words = words["words"]
-        rows = scene.cue_rows(sc, meta, words, cv2.imread(str(d / "ink.png"), cv2.IMREAD_GRAYSCALE),
-                              cv2.imread(str(d / "labels.png"), cv2.IMREAD_UNCHANGED))
+        ink = cv2.imread(str(d / "ink.png"), cv2.IMREAD_GRAYSCALE)
+        labels = cv2.imread(str(d / "labels.png"), cv2.IMREAD_UNCHANGED)
+        split_counts.append((d.name, *split_ink_stats(ink, labels)))
+        rows = scene.cue_rows(sc, meta, words, ink, labels)
         starts = scene.cue_starts(meta, rows, validity.RENDER_LEAD)
         text = sc.get("text", "").strip()
         lines = render.text_layer(text, *meta["canvas"])[1] if text else []
@@ -83,9 +96,11 @@ def main():
         contacts = first_contacts(steps)
         gap = close_cues(rows)
         for row in rows:
-            cue, touch = row["seconds"], contacts.get(row["element"])
+            cue, touch = row["seconds"], contacts.get(row["merged_into"] or row["element"])
             delta = touch - cue if cue is not None and touch is not None else None
-            if cue is None:
+            if row["merged_into"]:
+                result = f"GỘP (chạm theo nhóm {row['merged_into']})"
+            elif cue is None:
                 result = "KHÔNG TÌM THẤY CUE"
             elif delta is None:
                 result = "LỖI L3 · không chạm"
@@ -99,6 +114,10 @@ def main():
             print(" | ".join([d.name, row["object"] or "—", row["cue"], *times, result]))
         if args.frames:
             export_frames(d, args.frames, rows)
+
+    print("Cảnh | Mảng mực bị chia | Nhãn vượt quá một trên các mảng")
+    for name, count, extra in split_counts:
+        print(f"{name} | {count} | {extra}")
 
 
 if __name__ == "__main__":
