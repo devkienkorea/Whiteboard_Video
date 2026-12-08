@@ -156,3 +156,21 @@ printf '%s\n' "$out"
 Ghi kết quả theo NT-# từ log, `timings-*.json`, `moc-*.txt`, ảnh `khung-*` và `anh-moi/scene_{02,05,06}/gen/scores.json`. Xem khung đầu và đoạn chuyển cảnh khi so `gd5-mau/final.mp4` với `anh-cu/final.mp4`. Xem ba cảnh L4 trong `anh-moi/final.mp4` và đưa video này cho người dùng.
 
 ## 5. Lỗi review
+
+| Mã | Mức | Vị trí | Lỗi và bằng chứng | Trạng thái |
+|---|---|---|---|---|
+| R1 | CHẶN (người dùng yêu cầu, đổi phạm vi L2) | `pipeline/render.py` | Người dùng xem video sau sửa vẫn thấy bàn tay cầm bút lỗi, yêu cầu bỏ hẳn tay. Cần: mặc định không vẽ tay; nét vẫn hiện dần theo đường vẽ (bút vô hình); bỏ hoặc rút thời gian `travel` vì không còn tay di chuyển, nhưng giữ mốc chạm ≤ 0,3 s; chữ on-screen vẫn hiện dần; không còn bước `outro` đưa tay ra. Giữ khả năng bật lại tay bằng một hằng số (`render.SHOW_HAND` hoặc tương đương), không thêm cờ CLI. Hằng số và bản lịch nằm trong dấu cảnh để job cũ dựng lại đúng một lần. Cập nhật `tools/gd5_moc_cham.py`, test và khối lệnh M1 (dựng lại bản sao của `jobs/gd5-nghiem-thu.hPU8te/anh-moi` để giữ ảnh mới). | MỞ |
+
+### Lượt 2 · Claude review + đo M1 · 2026-12-09
+
+- SHA đã review · `66fa477b0a6c5e168a09ecd09e7931cdc3a81736`. Chạy nguyên khối lệnh mục 4 trên M1, thư mục `/Users/hbm/Claude/Projects/whiteboard-video/jobs/gd5-nghiem-thu.hPU8te/`. Pytest 147 đạt.
+- **NT-1 ĐẠT.** Bảng `moc-anh-cu.txt`: mọi vật thể có nét lệch −0,213…0,000 s. Cảnh 1 trước/sau: "Bạn có biết" 0,333 → 0,000 s, "ngủ trưa" 0,713 → −0,187 s. Claude xem khung thật cảnh 1 ở 0,2/0,43/0,8/1,5/2,7/3,6 s: người hiện trong ~0,43 s, chữ on-screen viết cuối cảnh, khung cuối đủ hình.
+- **NT-2 ĐẠT về kỹ thuật.** Khung 0 của cả 6 cảnh: ngòi ở nét đầu, không còn tay bay từ ngoài khung.
+- **NT-3 ĐẠT.** Log và `timings-anh-cu.json` có `scene_05: office (cue 'thấy sự khác biệt', 161 px mực): thiếu nét …`.
+- **NT-4 một phần.** Seed mới cả 3 cảnh định vị đủ 2/2 vật thể. Cảnh 5 có bàn và bảng, `office` chạm 2,933 s (ĐẠT). Cảnh 2 và 6 vẫn hơi khó hiểu theo mắt Claude.
+- **NT-5 ĐẠT.** Dựng giữ ảnh cũ rebuild đúng một lần (dấu render v3). Chạy lại không đổi 0,600 s, `stat` của `scene.mp4`/`build.json`/`final.*` không đổi. Cảnh 1, 3, 4 của bản ảnh mới giữ nguyên ảnh và `build.json`.
+- Người dùng xem `anh-moi/final.mp4`: "Cái tay cầm bút có vẻ vẫn bị lỗi, hãy nghĩ xem có cách nào bỏ hẳn cái tay đi để có 1 bản tốt hơn". Mở R1.
+
+### Việc giao Codex lượt 3
+
+- Sửa R1. Giữ nguyên các phần còn lại của lượt 1.
