@@ -146,6 +146,10 @@ VieNeu mặc định có gắn watermark âm thanh (không nghe thấy).
 `--voice assets/voices/ten-file.wav` (CLI, batch) hoặc chọn mục 🎙 trong ô Giọng đọc của UI. Lần đầu mất ~20s để
 VieNeu học giọng, các lần sau dùng lại cache. Chỉ clone giọng của bạn hoặc người đã đồng ý.
 
+**Giọng clone cho video tự quay (OmniVoice):** `tools/giong_toi.py kich-ban.txt --out <thư mục>` đọc kịch bản bằng
+`assets/voices/giong-toi.wav` (+`.txt`), ra `voice.wav`, `words.json`, `subs.srt`, `captions.json` (Caption của
+`@remotion/captions`) để dựng bằng Remotion/HyperFrames. Quy trình: skill `.claude/skills/giong-toi/`. `assets/voices/` không commit.
+
 ## Kiểu hình
 `--style color` (mặc định): nét đen + tô màu phẳng. `--style ink`: chỉ nét đen kiểu whiteboard cổ điển, tách nét
 sạch hơn. Dùng 1 kiểu cho cả video (UI: ô "Kiểu hình" ở tab 2).
